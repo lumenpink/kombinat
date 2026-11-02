@@ -2,3 +2,4 @@
 
 pub mod graph;
 pub mod ingress;
+pub mod worker;
