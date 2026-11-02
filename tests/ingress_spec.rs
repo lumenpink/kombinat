@@ -72,12 +72,7 @@ async fn test_cascade_dispatch_and_idempotency() {
         .unwrap();
 
     assert_eq!(response_dup.status(), StatusCode::OK);
-    let body_dup = response_dup
-        .into_body()
-        .collect()
-        .await
-        .unwrap()
-        .to_bytes();
+    let body_dup = response_dup.into_body().collect().await.unwrap().to_bytes();
     let body_dup_json: serde_json::Value = serde_json::from_slice(&body_dup).unwrap();
     assert_eq!(body_dup_json["status"], "ignored");
     assert_eq!(body_dup_json["reason"], "already_processed");
