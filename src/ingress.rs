@@ -1,9 +1,9 @@
 use axum::{
+    Router,
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Json},
     routing::{get, post},
-    Router,
 };
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -83,7 +83,10 @@ async fn dispatch_handler(
     let downstreams_count = state
         .config
         .as_ref()
-        .map(|c| c.resolve_downstreams(&payload.package, &payload.version).len())
+        .map(|c| {
+            c.resolve_downstreams(&payload.package, &payload.version)
+                .len()
+        })
         .unwrap_or(0);
 
     Ok(Json(json!({

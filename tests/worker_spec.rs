@@ -1,5 +1,5 @@
 use kombinat::worker::{
-    apply_c_abi_update, apply_cargo_dependency_update, audit_workspace, WorkspaceMode,
+    WorkspaceMode, apply_c_abi_update, apply_cargo_dependency_update, audit_workspace,
 };
 use std::fs;
 use tempfile::tempdir;
@@ -38,8 +38,11 @@ joaju-pedigree = { version = "0.2.0", registry = "gambi" }
 serde = "1.0"
 "#;
 
-    let updated = apply_cargo_dependency_update(raw_cargo, "joaju-pedigree", "0.2.1-dev.1").unwrap();
-    assert!(updated.contains(r#"joaju-pedigree = { version = "0.2.1-dev.1", registry = "gambi" }"#));
+    let updated =
+        apply_cargo_dependency_update(raw_cargo, "joaju-pedigree", "0.2.1-dev.1").unwrap();
+    assert!(
+        updated.contains(r#"joaju-pedigree = { version = "0.2.1-dev.1", registry = "gambi" }"#)
+    );
     assert!(updated.contains(r#"serde = "1.0""#));
 }
 

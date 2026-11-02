@@ -66,16 +66,16 @@ pub fn apply_cargo_dependency_update(
         let trimmed = line.trim_start();
         if trimmed.starts_with(pkg) && (trimmed[pkg.len()..].trim_start().starts_with('=')) {
             // Linha com a dependência (ex.: joaju-pedigree = { version = "0.2.0", ... })
-            if let Some(v_idx) = line.find("version") {
-                if let Some(first_quote) = line[v_idx..].find('"') {
-                    let start = v_idx + first_quote + 1;
-                    if let Some(second_quote) = line[start..].find('"') {
-                        let end = start + second_quote;
-                        let new_line = format!("{}{}{}", &line[..start], new_version, &line[end..]);
-                        updated_lines.push(new_line);
-                        replaced = true;
-                        continue;
-                    }
+            if let Some(v_idx) = line.find("version")
+                && let Some(first_quote) = line[v_idx..].find('"')
+            {
+                let start = v_idx + first_quote + 1;
+                if let Some(second_quote) = line[start..].find('"') {
+                    let end = start + second_quote;
+                    let new_line = format!("{}{}{}", &line[..start], new_version, &line[end..]);
+                    updated_lines.push(new_line);
+                    replaced = true;
+                    continue;
                 }
             }
         }
@@ -99,16 +99,17 @@ pub fn apply_c_abi_update(raw: &str, key: &str, new_version: &str) -> Result<Str
     let mut replaced = false;
 
     for line in raw.lines() {
-        if line.contains(key) && line.contains('=') {
-            if let Some(first_quote) = line.find('"') {
-                let start = first_quote + 1;
-                if let Some(second_quote) = line[start..].find('"') {
-                    let end = start + second_quote;
-                    let new_line = format!("{}{}{}", &line[..start], new_version, &line[end..]);
-                    updated_lines.push(new_line);
-                    replaced = true;
-                    continue;
-                }
+        if line.contains(key)
+            && line.contains('=')
+            && let Some(first_quote) = line.find('"')
+        {
+            let start = first_quote + 1;
+            if let Some(second_quote) = line[start..].find('"') {
+                let end = start + second_quote;
+                let new_line = format!("{}{}{}", &line[..start], new_version, &line[end..]);
+                updated_lines.push(new_line);
+                replaced = true;
+                continue;
             }
         }
         updated_lines.push(line.to_string());
