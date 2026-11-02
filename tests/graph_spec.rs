@@ -59,10 +59,7 @@ fn test_resolve_downstreams_and_pinning() {
         .iter()
         .find(|a| a.repo == "https://gambi.2lp.in/lumen/pinned-app")
         .unwrap();
-    assert_eq!(
-        pinned.action_type,
-        ActionType::Pinned("0.0.1".to_string())
-    );
+    assert_eq!(pinned.action_type, ActionType::Pinned("0.0.1".to_string()));
 }
 
 #[test]
