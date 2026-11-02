@@ -1,9 +1,9 @@
 use axum::{
-    Router,
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Json},
     routing::{get, post},
+    Router,
 };
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,8 @@ use std::{
     collections::HashSet,
     sync::{Arc, Mutex},
 };
+
+use crate::graph::KombinatConfig;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DispatchPayload {
@@ -26,10 +28,19 @@ pub struct DispatchPayload {
 #[derive(Clone, Default)]
 pub struct AppState {
     pub processed_events: Arc<Mutex<HashSet<(String, String)>>>,
+    pub config: Option<KombinatConfig>,
 }
 
 pub fn app_router() -> Router {
-    let state = AppState::default();
+    let config = std::fs::read_to_string("kombinat.toml")
+        .ok()
+        .and_then(|raw| KombinatConfig::from_toml(&raw).ok());
+
+    let state = AppState {
+        processed_events: Arc::new(Mutex::new(HashSet::new())),
+        config,
+    };
+
     Router::new()
         .route("/health", get(health_handler))
         .route("/api/cascade/dispatch", post(dispatch_handler))
@@ -69,9 +80,16 @@ async fn dispatch_handler(
 
     processed.insert(key);
 
+    let downstreams_count = state
+        .config
+        .as_ref()
+        .map(|c| c.resolve_downstreams(&payload.package, &payload.version).len())
+        .unwrap_or(0);
+
     Ok(Json(json!({
         "status": "queued",
         "package": payload.package,
-        "version": payload.version
+        "version": payload.version,
+        "downstreams_count": downstreams_count
     })))
 }
