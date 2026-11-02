@@ -1,0 +1,104 @@
+[service]
+listen = "127.0.0.1:4040"
+forge_url = "https://gambi.2lp.in"
+token_env = "GAMBI_2LP_IN_TOKEN"
+workspace_dir = "/tmp/kombinat"
+
+[packages."joaju-csv"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju-csv"
+type = "cargo"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/joaju-table", target_file = "Cargo.toml", update_type = "cargo_dependency" }
+]
+
+[packages."joaju-table"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju-table"
+type = "cargo"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/joaju", target_file = "Cargo.toml", update_type = "cargo_dependency" }
+]
+
+[packages."joaju-chem"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju-chem"
+type = "cargo"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/joaju", target_file = "Cargo.toml", update_type = "cargo_dependency" }
+]
+
+[packages."joaju-pedigree"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju-pedigree"
+type = "cargo"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/joaju", target_file = "Cargo.toml", update_type = "cargo_dependency" }
+]
+
+[packages."joaju-pdf"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju-pdf"
+type = "generic_staticlib"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/joaju", target_file = "build.rs", update_type = "c_abi_static", constant = "JOAJU_PDF_REQUIRED_VERSION" }
+]
+
+[packages."joaju-markdown"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju-markdown"
+type = "cargo"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/joaju", target_file = "Cargo.toml", update_type = "cargo_dependency" }
+]
+
+[packages."joaju-templates"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju-templates"
+type = "cargo"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/joaju", target_file = "Cargo.toml", update_type = "cargo_dependency" }
+]
+
+[packages."joaju-lirica"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju-lirica"
+type = "cargo"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/joaju", target_file = "Cargo.toml", update_type = "cargo_dependency" }
+]
+
+[packages."joaju-slides"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju-slides"
+type = "cargo"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/joaju", target_file = "Cargo.toml", update_type = "cargo_dependency" }
+]
+
+[packages."joaju-wireframe"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju-wireframe"
+type = "cargo"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/joaju", target_file = "Cargo.toml", update_type = "cargo_dependency" }
+]
+
+[packages."joaju-sequence"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju-sequence"
+type = "cargo"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/joaju", target_file = "Cargo.toml", update_type = "cargo_dependency" }
+]
+
+[packages."joaju-graph"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju-graph"
+type = "cargo"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/joaju", target_file = "Cargo.toml", update_type = "cargo_dependency" }
+]
+
+[packages."joaju-unfurl"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju-unfurl"
+type = "cargo"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/joaju", target_file = "Cargo.toml", update_type = "cargo_dependency" }
+]
+
+[packages."joaju"]
+canonical_repo = "https://gambi.2lp.in/lumen/joaju"
+type = "generic_staticlib"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/mandu", target_file = "crates/mandu-core/build.rs", update_type = "c_abi_static", constant = "JOAJU_STATIC_REQUIRED_VERSION" },
+  { repo = "https://gambi.2lp.in/lumen/joaju-web", target_file = "Cargo.toml", update_type = "cargo_dependency" }
+]
