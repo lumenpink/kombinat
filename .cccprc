@@ -1,0 +1,5 @@
+forge = forgejo
+forgejo_url = https://gambi.2lp.in
+codeberg_owner = lumen
+codeberg_repo = kombinat
+agent_var_lang = english
