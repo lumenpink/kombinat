@@ -102,3 +102,11 @@ downstreams = [
   { repo = "https://gambi.2lp.in/lumen/mandu", target_file = "crates/mandu-core/build.rs", update_type = "c_abi_static", constant = "JOAJU_STATIC_REQUIRED_VERSION" },
   { repo = "https://gambi.2lp.in/lumen/joaju-web", target_file = "Cargo.toml", update_type = "cargo_dependency" }
 ]
+
+[packages."urupema"]
+canonical_repo = "https://gambi.2lp.in/lumen/urupema"
+type = "cargo"
+downstreams = [
+  { repo = "https://gambi.2lp.in/lumen/lauda", target_file = "lauda-server/Cargo.toml", update_type = "cargo_dependency" },
+  { repo = "https://gambi.2lp.in/lumen/lauda", target_file = "lauda-index/Cargo.toml", update_type = "cargo_dependency" }
+]
