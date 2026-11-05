@@ -1,7 +1,7 @@
 # Spec #4 — Registrar Urupema e Cascata Downstream para Lauda
 
 - **ID do Ticket:** #4
-- **Status:** Concluído (Fase 8: Quality Gate)
+- **Status:** Concluído (Fase 9: Finish & Close)
 - **Autora:** Lumen
 - **Alinhamento:** GOST 2.0.0
 
