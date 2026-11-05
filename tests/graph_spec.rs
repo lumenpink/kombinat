@@ -68,3 +68,33 @@ fn test_resolve_unknown_package() {
     let actions = config.resolve_downstreams("nonexistent-pkg", "1.0.0");
     assert!(actions.is_empty());
 }
+
+#[test]
+fn test_resolve_urupema_downstreams_for_lauda() {
+    let manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kombinat.toml");
+    let raw = std::fs::read_to_string(&manifest_path).expect("kombinat.toml must exist");
+    let config = KombinatConfig::from_toml(&raw).expect("kombinat.toml must parse successfully");
+
+    let actions = config.resolve_downstreams("urupema", "0.2.0");
+    assert_eq!(
+        actions.len(),
+        2,
+        "urupema deve possuir 2 downstreams registrados para o lauda"
+    );
+
+    let has_server = actions.iter().any(|a| {
+        a.repo == "https://gambi.2lp.in/lumen/lauda"
+            && a.target_file == "lauda-server/Cargo.toml"
+            && a.update_type == "cargo_dependency"
+            && a.action_type == ActionType::Update
+    });
+    assert!(has_server, "Downstream lauda-server/Cargo.toml ausente");
+
+    let has_index = actions.iter().any(|a| {
+        a.repo == "https://gambi.2lp.in/lumen/lauda"
+            && a.target_file == "lauda-index/Cargo.toml"
+            && a.update_type == "cargo_dependency"
+            && a.action_type == ActionType::Update
+    });
+    assert!(has_index, "Downstream lauda-index/Cargo.toml ausente");
+}
