@@ -8,4 +8,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Registro do pacote `urupema` e cascata downstream para `lauda-server` e `lauda-index` (#4).
 - Inicialização do repositório em conformidade com o padrão GOST.

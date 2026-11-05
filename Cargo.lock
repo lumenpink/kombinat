@@ -378,7 +378,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "kombinat"
-version = "0.1.0-dev.19+20261105.0940b4c"
+version = "0.1.0-dev.20+20261105.f81db18"
 dependencies = [
  "axum",
  "clap",

@@ -1,7 +1,7 @@
 # Spec #4 — Registrar Urupema e Cascata Downstream para Lauda
 
 - **ID do Ticket:** #4
-- **Status:** Em Progresso (Fase 3: Spec)
+- **Status:** Concluído (Fase 8: Quality Gate)
 - **Autora:** Lumen
 - **Alinhamento:** GOST 2.0.0
 
@@ -39,9 +39,9 @@ Para manter o ecossistema sincronizado de forma contínua a cada nova publicaç�
 - [x] **Fase 1: Ticket** — Ticket #4 aberto e rastreado no Forgejo.
 - [x] **Fase 2: Branch** — Branch `feat/4-registrar-urupema-e-cascata-downstream-para-lauda` criada.
 - [x] **Fase 3: Spec** — Especificação técnica redigida.
-- [ ] **Fase 4: Red Test** — Teste comprovando ausência da resolução de `urupema` no `kombinat.toml`.
-- [ ] **Fase 5: Green Implement** — `kombinat.toml` atualizado com o pacote `urupema` e seus downstreams.
-- [ ] **Fase 6: Refactor** — Limpeza e ordenação consistente do manifesto.
-- [ ] **Fase 7: Mutation Test** — Cobertura de mutantes no grafo de dependências do `urupema`.
-- [ ] **Fase 8: Quality Gate** — Validação rigorosa com fmt, clippy, testes e `cccp check --strict`.
-- [ ] **Fase 9: Finish & Close** — Atualização do changelog e fechamento do ciclo.
+- [x] **Fase 4: Red Test** — Teste comprovando ausência da resolução de `urupema` no `kombinat.toml`.
+- [x] **Fase 5: Green Implement** — `kombinat.toml` atualizado com o pacote `urupema` e seus downstreams.
+- [x] **Fase 6: Refactor** — Limpeza e ordenação consistente do manifesto.
+- [x] **Fase 7: Mutation Test** — Cobertura de mutantes no grafo de dependências do `urupema`.
+- [x] **Fase 8: Quality Gate** — Validação rigorosa com fmt, clippy, testes e `cccp check --strict`.
+- [x] **Fase 9: Finish & Close** — Atualização do changelog e fechamento do ciclo.
