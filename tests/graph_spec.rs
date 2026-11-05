@@ -75,12 +75,26 @@ fn test_resolve_urupema_downstreams_for_lauda() {
     let raw = std::fs::read_to_string(&manifest_path).expect("kombinat.toml must exist");
     let config = KombinatConfig::from_toml(&raw).expect("kombinat.toml must parse successfully");
 
+    let pkg = config
+        .packages
+        .get("urupema")
+        .expect("urupema deve estar registrado em kombinat.toml");
+    assert_eq!(
+        pkg.canonical_repo, "https://gambi.2lp.in/lumen/urupema",
+        "canonical_repo do urupema incorreto"
+    );
+    assert_eq!(pkg.package_type, "cargo", "package_type deve ser 'cargo'");
+
     let actions = config.resolve_downstreams("urupema", "0.2.0");
     assert_eq!(
         actions.len(),
         2,
         "urupema deve possuir 2 downstreams registrados para o lauda"
     );
+
+    for action in &actions {
+        assert_eq!(action.new_version, "0.2.0");
+    }
 
     let has_server = actions.iter().any(|a| {
         a.repo == "https://gambi.2lp.in/lumen/lauda"
