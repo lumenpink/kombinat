@@ -1,6 +1,6 @@
 [package]
 name = "kombinat"
-version = "0.1.0-dev.23+20261105.2b876f0"
+version = "0.1.0-dev.24+20261108.197b6c6"
 edition = "2024"
 description = "Daemon generalista de integracao continua e atualizacao em cascata de dependencias do ecossistema Gosplan"
 license = "GPL-3.0"
@@ -28,6 +28,7 @@ tower = "0.5"
 tower-http = { version = "0.5", features = ["trace"] }
 clap = { version = "4.5", features = ["derive"] }
 tempfile = "3"
+ureq = { version = "3.5.1", features = ["json"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
