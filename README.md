@@ -10,6 +10,14 @@ O **Kombinat** é o motor autônomo responsável pela entrega contínua do ecoss
 3. **Propagação em Cascata:** Propaga bumps de dependências a jusante (downstream) em resposta a novas releases no ecossistema.
 4. **Isolamento de Segurança:** Opera exclusivamente confinado na rede privada local, atuando como cliente ativo unidirecional sem portas de escuta públicas.
 
+## 🐳 Conteinerização
+
+O Kombinat executa em container isolado na rede privada interna sob usuário não-root (`1000:1000`):
+
+```bash
+docker compose up -d
+```
+
 ## 📋 Conformidade GOST
 
 Este projeto adota a norma **[GOST](https://gost.2lp.in)** (Gosplan Standard for Technical Software) e o perfil **[Lilya](https://lilya.2lp.in)**.
