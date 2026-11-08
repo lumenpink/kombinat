@@ -36,4 +36,12 @@ fn test_gossnab_client_api_contract() {
     let json = serde_json::to_string(&event).unwrap();
     assert!(json.contains("lauda-server"));
     assert!(json.contains("obizero"));
+
+    // Mutation Test: trailing slashes are normalized
+    let slash_client = GossnabClient::new("https://gossnab.2lp.in/api/v1///");
+    assert_eq!(slash_client.base_url(), "https://gossnab.2lp.in/api/v1");
+    assert_eq!(
+        slash_client.downstreams_url("joaju"),
+        "https://gossnab.2lp.in/api/v1/packages/joaju/downstreams"
+    );
 }
