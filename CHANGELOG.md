@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **cd:** implementar continuous deployment de stacks conteinerizadas via ssh (closes #8)
 - **cd:** implementar despacho de binarios para banca r2 e pratilera com purga de staging (closes #7)
 - **contract:** fixar docs/external/gossnab.yaml e automatizar propagacao em cascata de schemas (closes #10)
 - **docs:** consolidar documentacao viva de cd e purgar specs incrementais (closes #9)
