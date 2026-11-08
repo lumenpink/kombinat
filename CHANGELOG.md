@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **docker:** conteinerizar daemon kombinat com compose e execucao isolada (closes #6)
 - **cd:** implementar continuous deployment de stacks conteinerizadas via ssh (closes #8)
 - **cd:** implementar despacho de binarios para banca r2 e pratilera com purga de staging (closes #7)
 - **contract:** fixar docs/external/gossnab.yaml e automatizar propagacao em cascata de schemas (closes #10)
