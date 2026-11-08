@@ -32,7 +32,7 @@ O Kombinat assume formalmente a responsabilidade pela Entrega Contínua (CD) do 
 4. **Despacho Externo:**
    - **Banca (Cloudflare R2):** Publica sob o prefixo `banca-artifacts/{app}/{channel}/` preservando cotas (5 estáveis, 10 dev).
    - **Pratilera:** Publica metadados e pacotes conforme perfil do app.
-5. **Purga Imediata de Staging:** Emite `DELETE /api/packages/{owner}/generic/{app}/{version}/{filename}` contra a Gambi para descarte imediato.
+5. **Purga Imediata de Staging:** Emite `DELETE /api/packages/{owner}/generic/{app}/{version}/{filename}` contra a Gambi para descarte imediato, mantendo o storage da esteira de CI limpo e hermético.
 6. **Deploy de Stacks via SSH:** Para serviços com stacks conteinerizadas, executa comandos remotos via SSH nos servidores:
    ```sh
    docker compose -f ~/stacks/<slug>/compose.yaml pull
