@@ -11,7 +11,8 @@ fn test_dispatch_artifact_validation_and_staging_purge() {
         commit_sha: "a1b2c3d4e5f67890abcdef1234567890abcdef12".to_string(),
         file_name: "lauda-x86_64-linux.tar.gz".to_string(),
         sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
-        staging_download_url: "https://gambi.2lp.in/api/packages/lumen/generic/lauda/1.4.0/lauda.tar.gz".to_string(),
+        staging_download_url:
+            "https://gambi.2lp.in/api/packages/lumen/generic/lauda/1.4.0/lauda.tar.gz".to_string(),
     };
 
     // Teste de validação de integridade sha256
