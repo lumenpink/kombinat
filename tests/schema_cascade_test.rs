@@ -5,8 +5,14 @@ fn test_external_gossnab_schema_exists_and_valid() {
     let spec = fs::read_to_string("docs/external/gossnab.yaml")
         .expect("docs/external/gossnab.yaml deve existir");
     assert!(spec.contains("openapi: 3."), "Schema deve ser OpenAPI 3.x");
-    assert!(spec.contains("/api/v1/artifacts/pending-cd"), "Schema deve conter pending-cd");
-    assert!(spec.contains("/api/v1/events/deployment"), "Schema deve conter events/deployment");
+    assert!(
+        spec.contains("/api/v1/artifacts/pending-cd"),
+        "Schema deve conter pending-cd"
+    );
+    assert!(
+        spec.contains("/api/v1/events/deployment"),
+        "Schema deve conter events/deployment"
+    );
 }
 
 #[test]
@@ -22,8 +28,12 @@ fn test_fail_fast_deserialization_from_gossnab_models() {
         "staging_download_url": "https://gambi.2lp.in/lauda.tar.gz",
         "campo_desconhecido": "violacao_contrato"
     }"#;
-    let res: Result<kombinat::contracts::gossnab::StagingArtifact, _> = serde_json::from_str(bad_json);
-    assert!(res.is_err(), "Deve rejeitar campos nao declarados no schema externo");
+    let res: Result<kombinat::contracts::gossnab::StagingArtifact, _> =
+        serde_json::from_str(bad_json);
+    assert!(
+        res.is_err(),
+        "Deve rejeitar campos nao declarados no schema externo"
+    );
 }
 
 #[test]

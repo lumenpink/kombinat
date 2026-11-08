@@ -13,5 +13,8 @@ fn test_living_documentation_cd_orchestrator() {
     assert!(cd_doc.contains("DELETE /api/packages"));
     assert!(cd_doc.contains("POST /api/v1/events/deployment"));
 
-    assert!(!Path::new("docs/specs").exists(), "docs/specs directory must be purged");
+    assert!(
+        !Path::new("docs/specs").exists(),
+        "docs/specs directory must be purged"
+    );
 }
