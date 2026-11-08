@@ -44,3 +44,7 @@ O Kombinat assume formalmente a responsabilidade pela Entrega Contínua (CD) do 
 
 ## 3. Postura de Segurança e Isolamento
 O Kombinat opera confinado na rede privada (nó de orquestração). Ele não expõe portas públicas na internet, comunicando-se estritamente no sentido de saída (*egress* unidirecional).
+
+## 4. Governança de Contratos Externos e Cascata de Schemas
+O Kombinat consome as APIs do Gossnab e da forja Gambi/Forgejo. Os contratos OpenAPI de cada serviço residem estaticamente em `docs/external/<provider>.yaml`.
+Quando o Gossnab publica nova especificação, o motor de cascata do Kombinat atualiza os snapshots em `docs/external/` nos repositórios downstream e dispara a suíte de validação fail-fast (`serde(deny_unknown_fields)`).
