@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **docs:** consolidar documentacao viva de cd e purgar specs incrementais (closes #9)
 - **gossnab:** migrar orquestração de dependências para API viva do Gossnab e implementar purga de staging e notificações de CD (closes #5)
 - Registro do pacote `urupema` e cascata downstream para `lauda-server` e `lauda-index` (#4).
 - Inicialização do repositório em conformidade com o padrão GOST.
