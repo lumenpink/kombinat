@@ -1,0 +1,14 @@
+services:
+  kombinat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: kombinat:latest
+    container_name: kombinat
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      - RUST_LOG=info
+      - GOSSNAB_URL=http://gossnab:8080
+    volumes:
+      - ./keys:/etc/kombinat/keys:ro
