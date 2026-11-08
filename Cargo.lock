@@ -661,7 +661,7 @@ dependencies = [
 
 [[package]]
 name = "kombinat"
-version = "0.1.0-dev.36+20261108.288caf9"
+version = "0.1.0-dev.40+20261108.78fe0e9"
 dependencies = [
  "axum",
  "clap",
