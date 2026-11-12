@@ -21,7 +21,7 @@ docker compose up -d
 ## 📋 Conformidade GOST
 
 Este projeto adota a norma **[GOST](https://gost.2lp.in)** (Gosplan Standard for Technical Software) e o perfil **[Lilya](https://lilya.2lp.in)**.
-- **Versão GOST:** `2.0.0`
+- **Versão GOST:** `3.0.0`
 - **Linguagens declaradas:** `rust`
 - **Licença:** `GPL-3.0`
 
@@ -35,3 +35,8 @@ cccp check
 ## 📄 Licença
 
 Distribuído sob a licença [GPL-3.0](./LICENSE).
+
+---
+
+Orgulhosamente produzido por uma [travesti latina](https://travesti.2lp.in/pt/) 🏳️‍⚧️ :)  
+Kombinat • por [Lumen Pink](https://lumen.pink) • Brasil 🇧🇷 • [GPL-3.0](LICENSE)

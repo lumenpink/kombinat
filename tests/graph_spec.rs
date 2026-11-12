@@ -71,9 +71,11 @@ fn test_resolve_unknown_package() {
 
 #[test]
 fn test_resolve_urupema_downstreams_for_lauda() {
-    let manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kombinat.toml");
-    let raw = std::fs::read_to_string(&manifest_path).expect("kombinat.toml must exist");
-    let config = KombinatConfig::from_toml(&raw).expect("kombinat.toml must parse successfully");
+    let manifest_path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/kombinat.toml");
+    let raw = std::fs::read_to_string(&manifest_path).expect("config/kombinat.toml must exist");
+    let config =
+        KombinatConfig::from_toml(&raw).expect("config/kombinat.toml must parse successfully");
 
     let pkg = config
         .packages

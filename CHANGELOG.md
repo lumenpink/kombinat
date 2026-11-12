@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **ci:** elevar conformidade para gost 3.0 e lilya 2.1 (closes #11)
+
 ### Added
 - **docker:** conteinerizar daemon kombinat com compose e execucao isolada (closes #6)
 - **cd:** implementar continuous deployment de stacks conteinerizadas via ssh (closes #8)

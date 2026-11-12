@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "slug": "kombinat",
+  "title": "Kombinat",
+  "site_type": "doc",
+  "tagline": "Orquestrador de Continuous Deployment e Despacho de Artefatos",
+  "summary": "Motor de entrega contínua, despacho para a Banca e orquestração de deploy conteinerizado.",
+  "abstract": "O Kombinat é o motor autônomo responsável pela entrega contínua do ecossistema Gosplan, despachando artefatos para a Banca, purgando staging efêmero e atualizando stacks de servidores via SSH.",
+  "tags": ["continuous-deployment", "docker", "deploy", "rust", "tulipa"],
+  "icon": "🏭",
+  "theme": {
+    "bg_color": "#111827",
+    "accent_color": "#ec4899"
+  }
+}

@@ -32,7 +32,8 @@ pub struct AppState {
 }
 
 pub fn app_router() -> Router {
-    let config = std::fs::read_to_string("kombinat.toml")
+    let config = std::fs::read_to_string("config/kombinat.toml")
+        .or_else(|_| std::fs::read_to_string("kombinat.toml"))
         .ok()
         .and_then(|raw| KombinatConfig::from_toml(&raw).ok());
 
