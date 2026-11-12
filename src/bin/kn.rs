@@ -1,4 +1,4 @@
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    kombinat::ingress::run_daemon().await
+async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
+    kombinat::cli::run().await
 }

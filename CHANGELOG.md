@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **cli:** implementar agente cli `kn` com subcomandos operacionais `daemon`, `status`, `sync`, `deploy`, `dispatch` e `rollback` (closes #13)
 - **cli:** incorporar atalho de duas letras `kn` para o Kombinat ao lado de `kombinat` (closes #12)
 
 ### Changed
