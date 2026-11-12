@@ -27,7 +27,9 @@ Ele pode ser invocado tanto pelo binário completo `kombinat` quanto pelo atalho
 
 ## 2. Fluxo Operacional de CD
 
-1. **Ingestão:** O Kombinat consulta periodicamente o Gossnab (`GET /api/v1/artifacts/pending-cd`) ou recebe um trigger local interno.
+1. **Ingestão Híbrida:** O Kombinat opera em regime duplo:
+   - **Tempo Real (Webhooks):** Escuta eventos em tempo real (`POST /hooks/gambi` e `POST /hooks/gossnab`).
+   - **Consistência Eventual (Polling Worker):** Worker periódico de background varre `GET /api/v1/artifacts/pending-cd` contra o Gossnab resgatando qualquer artefato não entregue.
 2. **Download de Staging:** Puxa o artefato efêmero compilado na Gambi (`/api/packages/{owner}/generic/{app}/{version}/{filename}`).
 3. **Auditoria Criptográfica:** Valida o hash SHA-256 esperado e assina a release com a chave GPG/minisign canônica.
 4. **Despacho Externo:**
