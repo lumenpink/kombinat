@@ -2,6 +2,7 @@
 
 ## 1. Visão Geral
 O Kombinat assume formalmente a responsabilidade pela Entrega Contínua (CD) do ecossistema, desonerando completamente a esteira de CI da Gambi de qualquer contato com servidores ou storages externos.
+Ele pode ser invocado tanto pelo binário completo `kombinat` quanto pelo atalho canônico de duas letras `kn`.
 
 ```
 ┌──────────────┐     1. Ingestão     ┌──────────────┐
