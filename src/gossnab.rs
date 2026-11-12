@@ -44,6 +44,23 @@ impl GossnabClient {
         format!("{}/packages/{}/downstreams", self.base_url, pkg)
     }
 
+    /// Fetches pending staging artifacts from Gossnab API
+    pub fn fetch_pending_artifacts(
+        &self,
+    ) -> Result<Vec<crate::contracts::gossnab::StagingArtifact>, String> {
+        let url = format!("{}/api/v1/artifacts/pending-cd", self.base_url);
+        let resp = ureq::get(&url)
+            .call()
+            .map_err(|e| format!("Falha ao consultar artefatos pendentes em '{}': {}", url, e))?;
+
+        let artifacts: Vec<crate::contracts::gossnab::StagingArtifact> = resp
+            .into_body()
+            .read_json()
+            .map_err(|e| format!("Resposta inválida do Gossnab: {}", e))?;
+
+        Ok(artifacts)
+    }
+
     pub fn gambi_package_url(
         forge_url: &str,
         owner: &str,
