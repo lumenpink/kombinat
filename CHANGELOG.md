@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **cd:** implementar política de retenção estrita da Banca (5 estáveis / 10 nightlies), purga de staging e rollback automático em falha de probe SSH (closes #15)
 - **ingress:** integrar motor híbrido com rotas de webhooks (`/hooks/gambi`, `/hooks/gossnab`) e worker de polling em background para consistência eventual (closes #14)
 - **cli:** implementar agente cli `kn` com subcomandos operacionais `daemon`, `status`, `sync`, `deploy`, `dispatch` e `rollback` (closes #13)
 - **cli:** incorporar atalho de duas letras `kn` para o Kombinat ao lado de `kombinat` (closes #12)

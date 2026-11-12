@@ -32,3 +32,41 @@ pub fn create_deployment_event(
         nodes_updated: nodes,
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BancaRetentionPolicy {
+    pub max_stable: usize,
+    pub max_nightly: usize,
+}
+
+impl Default for BancaRetentionPolicy {
+    fn default() -> Self {
+        Self {
+            max_stable: 5,
+            max_nightly: 10,
+        }
+    }
+}
+
+/// Aplica a política de retenção estrita da Banca (5 estáveis, 10 nightlies).
+/// Retorna uma tupla (artefatos_mantidos, artefatos_a_purgar).
+pub fn apply_retention_policy(
+    artifacts: &[String],
+    channel: &str,
+    policy: &BancaRetentionPolicy,
+) -> (Vec<String>, Vec<String>) {
+    let max_allowed = if channel == "stable" {
+        policy.max_stable
+    } else {
+        policy.max_nightly
+    };
+
+    if artifacts.len() <= max_allowed {
+        (artifacts.to_vec(), Vec::new())
+    } else {
+        let split_idx = artifacts.len() - max_allowed;
+        let to_purge = artifacts[..split_idx].to_vec();
+        let retained = artifacts[split_idx..].to_vec();
+        (retained, to_purge)
+    }
+}
