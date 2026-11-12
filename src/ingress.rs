@@ -48,6 +48,19 @@ pub fn app_router() -> Router {
         .with_state(state)
 }
 
+pub async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt::init();
+
+    let app = app_router();
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 4040));
+    tracing::info!("Kombinat daemon listening on http://{}", addr);
+
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, app).await?;
+
+    Ok(())
+}
+
 async fn health_handler() -> impl IntoResponse {
     Json(json!({
         "status": "ok",

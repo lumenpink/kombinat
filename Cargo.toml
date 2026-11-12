@@ -1,6 +1,6 @@
 [package]
 name = "kombinat"
-version = "0.1.0-dev.47+20261108.10005d3"
+version = "0.1.0-dev.48+20261111.22f4713"
 edition = "2024"
 description = "Daemon generalista de integracao continua e atualizacao em cascata de dependencias do ecossistema Gosplan"
 license = "GPL-3.0"
@@ -12,7 +12,11 @@ path = "src/lib.rs"
 
 [[bin]]
 name = "kombinat"
-path = "src/main.rs"
+path = "src/bin/kombinat.rs"
+
+[[bin]]
+name = "kn"
+path = "src/bin/kn.rs"
 
 [dependencies]
 axum = "0.7"

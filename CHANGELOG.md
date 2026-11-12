@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **cli:** incorporar atalho de duas letras `kn` para o Kombinat ao lado de `kombinat` (closes #12)
+
 ### Changed
 - **ci:** elevar conformidade para gost 3.0 e lilya 2.1 (closes #11)
 
