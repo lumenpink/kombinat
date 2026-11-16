@@ -30,3 +30,37 @@ fn test_cli_dispatch_and_deploy_parsing() {
         _ => panic!("Esperado subcomando Dispatch"),
     }
 }
+
+#[test]
+fn test_mutation_cli_rejects_legacy_port_and_host_flags() {
+    let parse_port = Cli::try_parse_from(["kn", "--port", "4040"]);
+    assert!(parse_port.is_err(), "Flag --port global deve ser rejeitada");
+
+    let parse_host = Cli::try_parse_from(["kn", "--host", "127.0.0.1"]);
+    assert!(parse_host.is_err(), "Flag --host global deve ser rejeitada");
+}
+
+#[test]
+fn test_mutation_rollback_and_status_variants() {
+    let parsed_rollback = Cli::try_parse_from([
+        "kn", "rollback", "gambi", "--tag", "v2.0.0", "--node", "obizero",
+    ])
+    .expect("parse rollback");
+
+    match parsed_rollback.command {
+        Some(Commands::Rollback(args)) => {
+            assert_eq!(args.stack, "gambi");
+            assert_eq!(args.tag.as_deref(), Some("v2.0.0"));
+            assert_eq!(args.node.as_deref(), Some("obizero"));
+        }
+        _ => panic!("Esperado subcomando Rollback"),
+    }
+
+    let parsed_status = Cli::try_parse_from(["kn", "status", "--json"]).expect("parse status");
+    match parsed_status.command {
+        Some(Commands::Status(args)) => {
+            assert!(args.json);
+        }
+        _ => panic!("Esperado subcomando Status"),
+    }
+}
