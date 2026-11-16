@@ -17,10 +17,6 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug, Clone)]
 pub enum Commands {
-    /// Inicia o daemon receptor de webhooks e worker de reconciliação
-    #[command(alias = "serve")]
-    Daemon(DaemonArgs),
-
     /// Exibe status de stacks, saúde e artefatos de staging pendentes
     Status(StatusArgs),
 
@@ -35,17 +31,6 @@ pub enum Commands {
 
     /// Reverte uma stack conteinerizada para a versão/tag estável anterior
     Rollback(RollbackArgs),
-}
-
-#[derive(Args, Debug, Clone, Default)]
-pub struct DaemonArgs {
-    /// Porta TCP de escuta HTTP (padrão: 4040 ou KOMBINAT_PORT)
-    #[arg(short, long, env = "KOMBINAT_PORT", default_value_t = 4040)]
-    pub port: u16,
-
-    /// Endereço de bind IP (padrão: 127.0.0.1 ou KOMBINAT_HOST)
-    #[arg(long, env = "KOMBINAT_HOST", default_value = "127.0.0.1")]
-    pub host: String,
 }
 
 #[derive(Args, Debug, Clone, Default)]
@@ -100,19 +85,12 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
     match cli.command {
-        Some(Commands::Daemon(args)) => {
-            println!(
-                "★ [KOMBINAT] Iniciando daemon em {}:{}",
-                args.host, args.port
-            );
-            crate::ingress::run_daemon().await?;
-        }
         Some(Commands::Status(args)) => {
             if args.json {
                 println!(r#"{{"status":"idle","stacks":[],"pending_artifacts":0}}"#);
             } else {
                 println!("★ [KOMBINAT] Status:");
-                println!("  Daemon: Ativo");
+                println!("  Modo: Executor CLI sob demanda");
                 println!("  Artefatos Pendentes: 0");
                 println!("  Servidores Conectados: obizero, obione, obitwo");
             }
@@ -157,9 +135,9 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             println!("✓ Reversão concluída.");
         }
         None => {
-            // Default: inicia daemon
-            println!("★ [KOMBINAT] Iniciando daemon na porta 4040...");
-            crate::ingress::run_daemon().await?;
+            use clap::CommandFactory;
+            let _ = Cli::command().print_help();
+            println!();
         }
     }
 

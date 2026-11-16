@@ -2,15 +2,15 @@
 
 ## 1. Visão Geral
 O Kombinat assume formalmente a responsabilidade pela Entrega Contínua (CD) do ecossistema, desonerando completamente a esteira de CI da Gambi de qualquer contato com servidores ou storages externos.
-Ele pode ser invocado tanto pelo binário completo `kombinat` quanto pelo atalho canônico de duas letras `kn`, suportando os subcomandos operacionais: `daemon`, `status`, `sync`, `deploy`, `dispatch` e `rollback`.
+Ele opera como um executor especialista CLI sob demanda através do binário completo `kombinat` ou pelo atalho canônico de duas letras `kn`, suportando os subcomandos operacionais: `status`, `sync`, `deploy`, `dispatch` e `rollback`. Toda a orquestração de filas e webhooks é gerenciada pelo Gossnab.
 
 ```
-┌──────────────┐     1. Ingestão     ┌──────────────┐
+┌──────────────┐     1. Invocação    ┌──────────────┐
 │   Gossnab    ├────────────────────►│              │
 │    (SSOT)    │◄────────────────────┤              │
 └──────────────┘     5. Notificação  │              │
                                      │   Kombinat   │
-┌──────────────┐     2. Download     │     (CD)     │
+┌──────────────┐     2. Download     │   (kn CLI)   │
 │  Gambi CI    ├────────────────────►│              │
 │ (Staging pkg)│◄────────────────────┤              │
 └──────────────┘     4. Purga DELETE │              │
@@ -27,9 +27,9 @@ Ele pode ser invocado tanto pelo binário completo `kombinat` quanto pelo atalho
 
 ## 2. Fluxo Operacional de CD
 
-1. **Ingestão Híbrida:** O Kombinat opera em regime duplo:
-   - **Tempo Real (Webhooks):** Escuta eventos em tempo real (`POST /hooks/gambi` e `POST /hooks/gossnab`).
-   - **Consistência Eventual (Polling Worker):** Worker periódico de background varre `GET /api/v1/artifacts/pending-cd` contra o Gossnab resgatando qualquer artefato não entregue.
+1. **Invocação Especialista:** O Kombinat opera sob demanda disparado pelo Gossnab ou via CLI:
+   - **Disparo pelo Gossnab:** O `gossnabd` recebe webhooks de pacotes e invoca assincronamente `kn dispatch <app> <version>`.
+   - **CLI Operacional:** Operadores podem disparar manualmente `kn dispatch`, `kn deploy` ou `kn rollback`.
 2. **Download de Staging:** Puxa o artefato efêmero compilado na Gambi (`/api/packages/{owner}/generic/{app}/{version}/{filename}`).
 3. **Auditoria Criptográfica:** Valida o hash SHA-256 esperado e assina a release com a chave GPG/minisign canônica.
 4. **Despacho Externo:**

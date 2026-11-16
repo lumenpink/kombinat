@@ -2,17 +2,6 @@ use clap::Parser;
 use kombinat::cli::{Cli, Commands};
 
 #[test]
-fn test_cli_parsing_daemon() {
-    let cli = Cli::try_parse_from(["kn", "daemon", "--port", "8080"]).unwrap();
-    match cli.command {
-        Some(Commands::Daemon(args)) => {
-            assert_eq!(args.port, 8080);
-        }
-        _ => panic!("Esperado comando Daemon"),
-    }
-}
-
-#[test]
 fn test_cli_parsing_deploy() {
     let cli = Cli::try_parse_from(["kn", "deploy", "gambi", "--node", "obione"]).unwrap();
     match cli.command {
