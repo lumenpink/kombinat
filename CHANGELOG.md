@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **arch:** converter kombinat em executor cli puro e purgar servidor daemon axum (closes #16)
+
 ### Added
 - **cd:** implementar política de retenção estrita da Banca (5 estáveis / 10 nightlies), purga de staging e rollback automático em falha de probe SSH (closes #15)
 - **ingress:** integrar motor híbrido com rotas de webhooks (`/hooks/gambi`, `/hooks/gossnab`) e worker de polling em background para consistência eventual (closes #14)
