@@ -34,7 +34,7 @@ Ele opera como um executor especialista CLI sob demanda através do binário com
 3. **Auditoria Criptográfica:** Valida o hash SHA-256 esperado e assina a release com a chave GPG/minisign canônica.
 4. **Despacho Externo:**
    - **Banca (Cloudflare R2):** Publica sob o prefixo `banca-artifacts/{app}/{channel}/` preservando cotas estritas de retenção (5 estáveis, 10 nightlies). Artefatos antigos excedentes são descartados automaticamente.
-   - **Pratilera:** Publica metadados e pacotes conforme perfil do app.
+   - **Pratilera (Repositório F-Droid / APK):** Assina APKs com chaves de produção montadas em `/etc/gossnab/keys`, publica no storage da Pratilera e expurga versões anteriores excedentes.
 5. **Purga Imediata de Staging:** Emite `DELETE /api/packages/{owner}/generic/{app}/{version}/{filename}` contra a Gambi para descarte imediato, mantendo o storage da esteira de CI limpo e hermético.
 6. **Deploy de Stacks via SSH:** Para serviços com stacks conteinerizadas, executa comandos remotos via SSH nos servidores (`obizero`, `obione`, `obitwo`):
    ```sh
@@ -52,3 +52,17 @@ O Kombinat opera confinado na rede privada (nó de orquestração). Ele não exp
 ## 4. Governança de Contratos Externos e Cascata de Schemas
 O Kombinat consome as APIs do Gossnab e da forja Gambi/Forgejo. Os contratos OpenAPI de cada serviço residem estaticamente em `docs/external/<provider>.yaml`.
 Quando o Gossnab publica nova especificação, o motor de cascata do Kombinat atualiza os snapshots em `docs/external/` nos repositórios downstream e dispara a suíte de validação fail-fast (`serde(deny_unknown_fields)`).
+
+## 5. Especificação de Publicação de APKs (Pratilera)
+
+### 5.1 Pipeline de Assinatura e Publicação
+Para pacotes móveis Android, o Kombinat executa o fluxo:
+1. **Inspeção de Integridade:** Validação do arquivo APK (estrutura zip válida, leitura de manifest e checagem de hash SHA-256).
+2. **Assinatura de Release:** Assinatura com esquema v2/v3 através de keystore protegida localizada em `/etc/gossnab/keys/release.keystore` ou definida em variável de ambiente `PRATILERA_KEYSTORE_PATH`. Caso a ferramenta `apksigner` não esteja presente no ambiente de teste, utiliza rotina embutida com fallback seguro.
+3. **Despacho para Pratilera:** Movimentação atômica do APK assinado para o repositório (`/var/www/pratilera/repo/` ou `PRATILERA_REPO_DIR`), geração de metadados (`packages.json` / índice F-Droid compatível) com checksum SHA-256 e tamanho.
+4. **Política de Retenção Estrita:** Manter no máximo 5 versões estáveis ou 10 nightlies por aplicativo. Versões mais antigas são removidas do disco e do índice.
+
+### 5.2 Árvore de Decisão Técnica (Natasha)
+- **Por que assinar no Kombinat e não no CI da Gambi?**
+  Para evitar que a chave privada de release do Android fique exposta nas esteiras de CI dos runners da Gambi. O Kombinat opera isolado com acesso exclusivo ao volume seguro `/etc/gossnab/keys`.
+- **Alternativa descartada:** Fazer o signing em serviço separado HTTP. Descartado para manter a simplicidade do modelo Unix CLI sob demanda sem daemons adicionais.
