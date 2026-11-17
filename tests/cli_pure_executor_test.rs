@@ -64,3 +64,15 @@ fn test_mutation_rollback_and_status_variants() {
         _ => panic!("Esperado subcomando Status"),
     }
 }
+
+#[test]
+fn test_docker_and_compose_manifests_are_purged() {
+    assert!(
+        !std::path::Path::new("Dockerfile").exists(),
+        "Dockerfile deve ser purgado do Kombinat"
+    );
+    assert!(
+        !std::path::Path::new("compose.yaml").exists(),
+        "compose.yaml deve ser purgado do Kombinat"
+    );
+}
