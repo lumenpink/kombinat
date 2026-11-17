@@ -154,3 +154,17 @@ Os módulos arcaicos `graph.rs` e `worker.rs` foram purgados:
 ### 11.2 Árvore de Decisão Técnica (Natasha)
 - **Por que purgar e não manter deprecado?** Elimina dívida técnica, previne que código novo use o Kombinat para alterar o workspace do desenvolvedor e mantém a base de código 100% alinhada à sua função primária: entrega contínua.
 - **Resolução do Ticket #24:** Módulos `graph.rs`, `worker.rs` e seus respectivos testes purgados com sucesso, com validação de hermeticidade em `tests/hermetic_spec.rs`.
+
+## 12. Consumo de Staging Efêmero e Desempacotamento de Sites Estáticos
+
+### 12.1 Fluxo de Ingestão e Despacho de Sites
+No fluxo de Continuous Deployment para sites estáticos e documentação:
+1. **Download do Pacote de Staging:** O Kombinat obtém o artefato compilado (`site.tar.gz`) do Generic Package Registry da Gambi via requisição autenticada:
+   `GET /api/packages/{owner}/generic/{app}/{version}/{filename}`
+2. **Desempacotamento em Diretório Efêmero:** O arquivo compactado em gzip/tarball é extraído de forma segura e atômica sob `/data/tmp/{app}/site`.
+3. **Publicação via Direct Upload:** O diretório desempacotado é enviado para a API REST do Cloudflare Pages (`publish_pages_site`).
+4. **Purga do Registry e Limpeza Local:** O artefato de staging é deletado da Gambi via `DELETE` e o diretório temporário local é removido do disco.
+
+### 12.2 Árvore de Decisão Técnica (Natasha)
+- **Por que tarball `site.tar.gz` para sites estáticos?** O Generic Package Registry de forjas Git (Forgejo/Gitea/GitHub) armazena arquivos individuais ou blobs versionados. Compactar o diretório de build em um único `.tar.gz` padroniza o artefato de staging e minimiza transferências de centenas de arquivos pequenos pela rede.
+- **Por que desempacotar no Kombinat e não mandar o tar direto ao Cloudflare Pages?** A API Direct Upload do Cloudflare Pages opera indexando hashes individuais de arquivos (`{ "/index.html": "<sha1_hash>" }`) e enviando formulários multipart individuais por hash inexistente. O Kombinat, portanto, precisa ter os arquivos descompactados para calcular esses hashes e fazer o upload direto.

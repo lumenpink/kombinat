@@ -1,6 +1,6 @@
 [package]
 name = "kombinat"
-version = "0.1.0-dev.100+20261117.85b1349"
+version = "0.1.0-dev.101+20261117.9f73794"
 edition = "2024"
 description = "Daemon generalista de integracao continua e atualizacao em cascata de dependencias do ecossistema Gosplan"
 license = "GPL-3.0"
@@ -33,3 +33,5 @@ ureq = { version = "3.5.1", features = ["json"] }
 uuid = { version = "1.0", features = ["serde", "v4"] }
 sha2 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
+flate2 = "1.0"
+tar = "0.4"
