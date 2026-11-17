@@ -27,3 +27,46 @@ fn test_deploy_verification_and_rollback() {
         "Comando de rollback deve fixar versao estavel anterior"
     );
 }
+
+#[test]
+fn test_execute_stack_deploy_full_cycle_success() {
+    use kombinat::cd::ssh_deploy::{execute_stack_deploy, DeployOutcome, SshDeployConfig};
+    use std::path::PathBuf;
+
+    let config = SshDeployConfig {
+        host: "obione".to_string(),
+        user: "lumen".to_string(),
+        key_path: PathBuf::from("/etc/gossnab/keys/deploy_key"),
+        timeout_secs: 15,
+        simulated: true,
+    };
+
+    let outcome = execute_stack_deploy("matraca", "2.0.0", "1.9.0", &config, |_url| true)
+        .expect("deploy must succeed when probe returns true");
+
+    assert_eq!(outcome, DeployOutcome::Success);
+}
+
+#[test]
+fn test_execute_stack_deploy_full_cycle_failure_triggers_rollback() {
+    use kombinat::cd::ssh_deploy::{execute_stack_deploy, DeployOutcome, SshDeployConfig};
+    use std::path::PathBuf;
+
+    let config = SshDeployConfig {
+        host: "obione".to_string(),
+        user: "lumen".to_string(),
+        key_path: PathBuf::from("/etc/gossnab/keys/deploy_key"),
+        timeout_secs: 15,
+        simulated: true,
+    };
+
+    let outcome = execute_stack_deploy("matraca", "2.0.0", "1.9.0", &config, |_url| false)
+        .expect("deploy execution must return rollback outcome when probe returns false");
+
+    match outcome {
+        DeployOutcome::RolledBack { reason } => {
+            assert!(reason.contains("Health probe failed"));
+        }
+        DeployOutcome::Success => panic!("deve ter feito rollback"),
+    }
+}
