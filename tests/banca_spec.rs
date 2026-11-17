@@ -1,0 +1,74 @@
+use kombinat::cd::banca::{
+    apply_banca_retention_and_sync, build_banca_object_key, BancaConfig, BancaEntry, BancaManifest,
+};
+use tempfile::tempdir;
+
+#[test]
+fn test_build_banca_object_key() {
+    let key = build_banca_object_key("gossnab", "stable", "gossnabd-x86_64-linux");
+    assert_eq!(
+        key,
+        "banca-artifacts/gossnab/stable/gossnabd-x86_64-linux"
+    );
+}
+
+#[test]
+fn test_banca_manifest_serialization_and_entry_upsert() {
+    let mut manifest = BancaManifest::default();
+    assert_eq!(manifest.version, 1);
+    assert!(manifest.entries.is_empty());
+
+    let entry = BancaEntry {
+        app: "cccp".to_string(),
+        version: "3.0.0".to_string(),
+        channel: "stable".to_string(),
+        platform: "x86_64-unknown-linux-gnu".to_string(),
+        url: "https://banca.2lp.in/banca-artifacts/cccp/stable/cccp-x86_64-linux".to_string(),
+        sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
+        size_bytes: 1234567,
+        published_at: "2026-11-16T22:00:00Z".to_string(),
+    };
+
+    manifest.upsert_entry(entry.clone());
+    assert_eq!(manifest.entries.len(), 1);
+
+    // Re-upsert da mesma versão/app/platform substitui a entrada existente
+    let mut updated = entry.clone();
+    updated.size_bytes = 1234999;
+    manifest.upsert_entry(updated);
+    assert_eq!(manifest.entries.len(), 1);
+    assert_eq!(manifest.entries[0].size_bytes, 1234999);
+}
+
+#[test]
+fn test_banca_retention_purges_excess_manifest_entries_and_objects() {
+    let mut manifest = BancaManifest::default();
+
+    // Adiciona 7 versões estáveis
+    for i in 1..=7 {
+        manifest.upsert_entry(BancaEntry {
+            app: "kn".to_string(),
+            version: format!("1.0.{}", i),
+            channel: "stable".to_string(),
+            platform: "x86_64-unknown-linux-gnu".to_string(),
+            url: format!("https://banca.2lp.in/banca-artifacts/kn/stable/kn-1.0.{}", i),
+            sha256: format!("hash{}", i),
+            size_bytes: 1000,
+            published_at: format!("2026-11-16T22:0{}:00Z", i),
+        });
+    }
+
+    assert_eq!(manifest.entries.len(), 7);
+
+    // Retenção estável máxima: 5
+    let (retained_entries, purged_keys) =
+        apply_banca_retention_and_sync(&mut manifest, "kn", "stable", 5);
+
+    assert_eq!(retained_entries.len(), 5);
+    assert_eq!(purged_keys.len(), 2);
+    assert_eq!(manifest.entries.len(), 5);
+
+    // Os dois mais antigos (1.0.1 e 1.0.2) devem estar na lista de purga
+    assert!(purged_keys.iter().any(|k| k.contains("1.0.1")));
+    assert!(purged_keys.iter().any(|k| k.contains("1.0.2")));
+}
