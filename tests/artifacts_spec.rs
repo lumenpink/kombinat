@@ -1,5 +1,5 @@
 use kombinat::cd::artifacts::{
-    build_artifact_object_key, infer_content_type, publish_artifact, ArtifactConfig,
+    ArtifactConfig, build_artifact_object_key, infer_content_type, publish_artifact,
 };
 use std::fs;
 use tempfile::tempdir;
@@ -19,10 +19,7 @@ fn test_infer_content_type() {
     assert_eq!(infer_content_type("package.zip"), "application/zip");
     assert_eq!(infer_content_type("sbom.json"), "application/json");
     assert_eq!(infer_content_type("checksums.txt"), "text/plain");
-    assert_eq!(
-        infer_content_type("binary.bin"),
-        "application/octet-stream"
-    );
+    assert_eq!(infer_content_type("binary.bin"), "application/octet-stream");
 }
 
 #[test]
@@ -43,14 +40,58 @@ fn test_publish_artifact_computes_hash_and_metadata() {
     assert_eq!(report.app, "matraca");
     assert_eq!(report.version, "2.1.0");
     assert_eq!(report.content_type, "application/gzip");
-    assert_eq!(
-        report.object_key,
-        "releases/matraca/2.1.0/bundle.tar.gz"
-    );
+    assert_eq!(report.object_key, "releases/matraca/2.1.0/bundle.tar.gz");
     assert_eq!(
         report.public_url,
         "https://artifacts.2lp.in/releases/matraca/2.1.0/bundle.tar.gz"
     );
     assert!(!report.sha256.is_empty());
     assert_eq!(report.size_bytes, 39);
+}
+
+#[test]
+fn test_cli_parsing_publish_artifact() {
+    use clap::Parser;
+    use kombinat::cli::{Cli, Commands, PublishCommands};
+
+    let args = [
+        "kn",
+        "publish",
+        "artifact",
+        "/tmp/sbom.json",
+        "--app",
+        "gossnab",
+        "--version",
+        "1.0.0",
+        "--target-prefix",
+        "sboms",
+    ];
+
+    let cli = Cli::try_parse_from(args).expect("parsing kn publish artifact must succeed");
+    match cli.command {
+        Some(Commands::Publish(p)) => match p.command {
+            PublishCommands::Artifact(a) => {
+                assert_eq!(a.app, "gossnab");
+                assert_eq!(a.version, "1.0.0");
+                assert_eq!(a.target_prefix, "sboms");
+                assert_eq!(a.channel, "stable");
+                assert!(!a.force);
+            }
+            _ => panic!("deve ser PublishCommands::Artifact"),
+        },
+        _ => panic!("deve parsear como Publish"),
+    }
+}
+
+#[test]
+fn test_mutation_publish_artifact_missing_file_fails() {
+    let config = ArtifactConfig::default();
+    let result = publish_artifact(
+        std::path::Path::new("/tmp/does_not_exist_file.tar.gz"),
+        "testapp",
+        "0.1.0",
+        "stable",
+        &config,
+    );
+    assert!(result.is_err(), "deve falhar se o arquivo não existir");
 }

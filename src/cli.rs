@@ -49,6 +49,35 @@ pub enum PublishCommands {
 
     /// Publica binário na Banca (Cloudflare R2) e atualiza banca.json
     Banca(PublishBancaArgs),
+
+    /// Publica artefato genérico no Cloudflare R2
+    Artifact(PublishArtifactArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct PublishArtifactArgs {
+    /// Caminho do arquivo a ser publicado
+    pub file: std::path::PathBuf,
+
+    /// Nome do aplicativo/projeto
+    #[arg(short, long)]
+    pub app: String,
+
+    /// Versão SemVer do artefato
+    #[arg(short, long)]
+    pub version: String,
+
+    /// Canal de publicação (stable ou nightly/dev)
+    #[arg(short, long, default_value = "stable")]
+    pub channel: String,
+
+    /// Prefixo de destino no bucket R2 (padrão: artifacts)
+    #[arg(long, default_value = "artifacts")]
+    pub target_prefix: String,
+
+    /// Força sobrescrita mesmo em canal estável
+    #[arg(long, default_value_t = false)]
+    pub force: bool,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -278,6 +307,30 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 println!("  [4/4] Purga do pacote efêmero na Gambi: OK");
             }
             println!("✓ Publicação na Banca concluída.");
+        }
+        Some(Commands::Publish(PublishArgs {
+            command: PublishCommands::Artifact(args),
+        })) => {
+            println!(
+                "★ [KOMBINAT] Publicando artefato genérico '{}-{}' no R2...",
+                args.app, args.version
+            );
+            let config = crate::cd::artifacts::ArtifactConfig {
+                target_prefix: args.target_prefix,
+                public_base_url: "https://artifacts.2lp.in".to_string(),
+                force: args.force,
+            };
+            let report = crate::cd::artifacts::publish_artifact(
+                &args.file,
+                &args.app,
+                &args.version,
+                &args.channel,
+                &config,
+            )?;
+            println!("  [1/3] Chave do objeto: {}", report.object_key);
+            println!("  [2/3] Integridade SHA-256: {}", report.sha256);
+            println!("  [3/3] URL canônica: {}", report.public_url);
+            println!("✓ Publicação de artefato finalizada com sucesso.");
         }
         None => {
             use clap::CommandFactory;
