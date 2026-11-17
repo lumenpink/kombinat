@@ -108,3 +108,20 @@ Para documentações compiladas (GOST specs, mdBook), manuais técnicos e landin
 ### 8.2 Árvore de Decisão Técnica (Natasha)
 - **Por que Direct Upload via API nativa e não Wrangler CLI?** O Wrangler exige runtime Node.js e gerenciador npm no contêiner. O Kombinat utiliza chamadas HTTP nativas leves (`ureq`), mantendo a imagem de produção enxuta, rápida e sem dependências pesadas de runtime externo.
 - **Alternativa descartada:** Servir sites estáticos a partir de bucket cru S3/R2. Descartado porque o Cloudflare Pages fornece compressão automática, cache inteligente na borda, headers SPA e deploy previews atômicos.
+
+## 9. Especificação de Deploy Remoto via SSH e Rollback
+
+### 9.1 Ciclo de Implantação e Health Probe
+Para nós de infraestrutura remota gerenciados via SSH (`obizero`, `obione`, `obitwo`):
+1. **Credenciais Herméticas:** Conexões SSH autenticadas por chave Ed25519 montada em `/etc/gossnab/keys/deploy_key` ou configurada via `SSH_KEY_PATH`.
+2. **Ciclo de Atualização:**
+   - `pull`: Atualiza imagens conteinerizadas da stack.
+   - `up`: Reinicia serviços com a nova tag de imagem.
+   - `prune`: Remove imagens não referenciadas para manter os discos dos nós limpos.
+3. **Probe de Saúde:** Sonda endpoint `/healthz` da aplicação por até 15s.
+4. **Rollback Automático:** Caso a probe retorne erro HTTP ou timeout, executa imediatamente a restauração da tag anterior e registra a falha.
+
+### 9.2 Árvore de Decisão Técnica (Natasha)
+- **Por que SSH direto e não agentes como Nomad, Kubernetes ou Portainer?**
+  Nossa infraestrutura roda nós dedicados enxutos. Execução remota SSH com Docker Compose evita overhead computacional de control-planes pesados e mantém a rastreabilidade total no log do Kombinat.
+- **Alternativa descartada:** Usar Docker Swarm ou Kubernetes. Descartado para manter a simplicidade operacional, consumo mínimo de memória e robustez em servidores bare-metal modestos.
