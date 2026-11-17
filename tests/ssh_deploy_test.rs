@@ -70,3 +70,30 @@ fn test_execute_stack_deploy_full_cycle_failure_triggers_rollback() {
         DeployOutcome::Success => panic!("deve ter feito rollback"),
     }
 }
+
+#[test]
+fn test_mutation_execute_stack_rollback_success() {
+    use kombinat::cd::ssh_deploy::{SshDeployConfig, execute_stack_rollback};
+    use std::path::PathBuf;
+
+    let config = SshDeployConfig {
+        host: "obione".to_string(),
+        user: "lumen".to_string(),
+        key_path: PathBuf::from("/etc/gossnab/keys/deploy_key"),
+        timeout_secs: 15,
+        simulated: true,
+    };
+
+    let result = execute_stack_rollback("matraca", "v1.9.0", &config);
+    assert!(result.is_ok(), "rollback simulado deve ser bem-sucedido");
+}
+
+#[test]
+fn test_mutation_tagged_commands_contain_tag() {
+    use kombinat::cd::ssh_deploy::build_tagged_stack_deploy_commands;
+
+    let cmds = build_tagged_stack_deploy_commands("fuxico", "v3.1.0");
+    assert_eq!(cmds.len(), 3);
+    assert!(cmds[0].starts_with("IMAGE_TAG=v3.1.0 docker compose"));
+    assert!(cmds[1].starts_with("IMAGE_TAG=v3.1.0 docker compose"));
+}
