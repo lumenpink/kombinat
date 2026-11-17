@@ -116,3 +116,44 @@ fn test_cli_parsing_publish_banca() {
         _ => panic!("deve parsear como Publish"),
     }
 }
+
+#[test]
+fn test_mutation_banca_retention_below_limit_purges_zero() {
+    let mut manifest = BancaManifest::default();
+    manifest.upsert_entry(BancaEntry {
+        app: "cccp".to_string(),
+        version: "3.0.0".to_string(),
+        channel: "stable".to_string(),
+        platform: "x86_64-linux".to_string(),
+        url: "https://banca.2lp.in/banca-artifacts/cccp/stable/cccp".to_string(),
+        sha256: "hash".to_string(),
+        size_bytes: 500,
+        published_at: "2026-11-16T22:00:00Z".to_string(),
+    });
+
+    let (retained, purged) = apply_banca_retention_and_sync(&mut manifest, "cccp", "stable", 5);
+    assert_eq!(retained.len(), 1);
+    assert!(
+        purged.is_empty(),
+        "nenhum item deve ser purgado se abaixo do limite"
+    );
+}
+
+#[test]
+fn test_mutation_gambi_purge_network_failure_handling() {
+    use kombinat::cd::banca::purge_gambi_staging;
+
+    // Host inexistente deve falhar de forma limpa retornando Err
+    let result = purge_gambi_staging(
+        "http://127.0.0.1:59999",
+        "lumen",
+        "app",
+        "1.0.0",
+        "bin",
+        "dummy-token",
+    );
+    assert!(
+        result.is_err(),
+        "deve capturar falha de conexão e retornar Err"
+    );
+}
