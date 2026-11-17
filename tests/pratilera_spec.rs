@@ -84,3 +84,77 @@ fn test_pratilera_retention_purges_older_versions() {
     assert!(repo_dir.join("fuxico-1.0.3.apk").exists());
     assert!(repo_dir.join("fuxico-1.0.4.apk").exists());
 }
+
+#[test]
+fn test_mutation_invalid_apk_format_rejected() {
+    let dir = tempdir().unwrap();
+    let corrupt_apk = dir.path().join("corrupt.apk");
+    fs::write(&corrupt_apk, b"NOT_A_ZIP_HEADER").unwrap();
+
+    let keystore = dir.path().join("mock.keystore");
+    fs::write(&keystore, b"mock").unwrap();
+
+    let config = ApkSignatureConfig {
+        keystore_path: keystore,
+        key_alias: "production".to_string(),
+        keystore_password: None,
+        simulated: true,
+    };
+
+    let result = sign_apk(&corrupt_apk, &config);
+    assert!(result.is_err(), "deve rejeitar binário sem cabeçalho ZIP");
+}
+
+#[test]
+fn test_mutation_missing_keystore_fails_fast() {
+    let dir = tempdir().unwrap();
+    let apk_path = dir.path().join("valid.apk");
+    fs::write(&apk_path, b"PK\x03\x04valid_mock_apk").unwrap();
+
+    let non_existent_keystore = dir.path().join("does_not_exist.keystore");
+
+    let config = ApkSignatureConfig {
+        keystore_path: non_existent_keystore,
+        key_alias: "production".to_string(),
+        keystore_password: None,
+        simulated: true,
+    };
+
+    let result = sign_apk(&apk_path, &config);
+    assert!(
+        result.is_err(),
+        "deve falhar rapidamente se a keystore não existir"
+    );
+}
+
+#[test]
+fn test_mutation_cli_parsing_publish_apk() {
+    use clap::Parser;
+    use kombinat::cli::{Cli, Commands, PublishCommands};
+
+    let args = [
+        "kn",
+        "publish",
+        "apk",
+        "/tmp/app.apk",
+        "--app",
+        "fuxico",
+        "--version",
+        "1.2.3",
+        "--retention",
+        "7",
+    ];
+
+    let cli = Cli::try_parse_from(args).expect("parsing kn publish apk must succeed");
+    match cli.command {
+        Some(Commands::Publish(p)) => match p.command {
+            PublishCommands::Apk(a) => {
+                assert_eq!(a.app, "fuxico");
+                assert_eq!(a.version, "1.2.3");
+                assert_eq!(a.retention, 7);
+                assert_eq!(a.channel, "stable");
+            }
+        },
+        _ => panic!("deve parsear como PublishCommands::Apk"),
+    }
+}
