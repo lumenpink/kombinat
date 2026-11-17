@@ -153,3 +153,4 @@ Os módulos arcaicos `graph.rs` e `worker.rs` foram purgados:
 
 ### 11.2 Árvore de Decisão Técnica (Natasha)
 - **Por que purgar e não manter deprecado?** Elimina dívida técnica, previne que código novo use o Kombinat para alterar o workspace do desenvolvedor e mantém a base de código 100% alinhada à sua função primária: entrega contínua.
+- **Resolução do Ticket #24:** Módulos `graph.rs`, `worker.rs` e seus respectivos testes purgados com sucesso, com validação de hermeticidade em `tests/hermetic_spec.rs`.
