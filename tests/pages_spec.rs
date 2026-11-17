@@ -87,3 +87,29 @@ fn test_mutation_publish_empty_dir_rejected() {
     let result = publish_pages_site("empty-site", &empty_site, "main", &config);
     assert!(result.is_err(), "deve rejeitar diretório vazio sem assets");
 }
+
+#[test]
+fn test_mutation_non_existent_site_dir_fails() {
+    let config = CloudflarePagesConfig::default();
+    let result = publish_pages_site(
+        "my-site",
+        std::path::Path::new("/tmp/non_existent_pages_dir_xyz"),
+        "main",
+        &config,
+    );
+    assert!(result.is_err(), "deve falhar se o diretório não existir");
+}
+
+#[test]
+fn test_mutation_file_passed_instead_of_dir_fails() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("single.html");
+    fs::write(&file, b"content").unwrap();
+
+    let config = CloudflarePagesConfig::default();
+    let result = publish_pages_site("my-site", &file, "main", &config);
+    assert!(
+        result.is_err(),
+        "deve falhar se um arquivo for passado como diretório"
+    );
+}
