@@ -66,3 +66,19 @@ Para pacotes móveis Android, o Kombinat executa o fluxo:
 - **Por que assinar no Kombinat e não no CI da Gambi?**
   Para evitar que a chave privada de release do Android fique exposta nas esteiras de CI dos runners da Gambi. O Kombinat opera isolado com acesso exclusivo ao volume seguro `/etc/gossnab/keys`.
 - **Alternativa descartada:** Fazer o signing em serviço separado HTTP. Descartado para manter a simplicidade do modelo Unix CLI sob demanda sem daemons adicionais.
+
+## 6. Especificação da Banca (Cloudflare R2) e Manifesto Central
+
+### 6.1 Arquitetura de Distribuição e R2
+A Banca distribui binários universais através do Cloudflare R2:
+1. **Configuração S3/R2:** Credenciais injetadas via `R2_ENDPOINT` (ou `R2_ACCOUNT_ID`), `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` e `R2_BUCKET_NAME`.
+2. **Layout de Objetos:**
+   - Binários: `banca-artifacts/{app}/{channel}/{filename}`
+   - Manifesto: `banca-artifacts/banca.json`
+3. **Manifesto `banca.json`:** Contém catálogo indexado por aplicativo e canal com `app`, `version`, `channel`, `platform`, `url`, `sha256`, `size_bytes` e `published_at`.
+4. **Retenção Estrita:** Ao publicar novo binário, o Kombinat calcula as cotas (máximo 5 estáveis / 10 nightlies), purga objetos excedentes no R2 e atualiza o manifesto.
+5. **Purga em Staging (Gambi):** Emite `DELETE /api/packages/{owner}/generic/{app}/{version}/{filename}` na forja após validação do upload no R2.
+
+### 6.2 Árvore de Decisão Técnica (Natasha)
+- **Por que Cloudflare R2 para a Banca?** Zero custo de tráfego de saída (*egress free*) e alta performance de distribuição global via CDN.
+- **Por que purga imediata na Gambi?** O servidor da forja possui armazenamento local finito; runners de CI usam o registry de pacotes apenas como staging efêmero de trânsito.
