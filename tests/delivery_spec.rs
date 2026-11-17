@@ -20,8 +20,14 @@ domain = "travesti.2lp.in"
 
     let sites = config.sites.unwrap();
     assert_eq!(sites.domain.as_deref(), Some("travesti.2lp.in"));
-    assert_eq!(sites.name, "travesti", "deve herdar o nome do projeto por padrão");
-    assert_eq!(sites.dir, "site", "deve usar site/ como padrão da Kollontai");
+    assert_eq!(
+        sites.name, "travesti",
+        "deve herdar o nome do projeto por padrão"
+    );
+    assert_eq!(
+        sites.dir, "site",
+        "deve usar site/ como padrão da Kollontai"
+    );
     assert_eq!(sites.target, "cloudflare-pages");
 }
 

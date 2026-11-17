@@ -34,6 +34,28 @@ pub enum Commands {
 
     /// Operações de publicação de artefatos, APKs, sites e pacotes
     Publish(PublishArgs),
+
+    /// Executa ou inspeciona entregas declaradas no .gost/delivery.toml do repositório
+    Delivery(DeliveryArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct DeliveryArgs {
+    /// Diretório raiz do repositório
+    #[arg(default_value = ".")]
+    pub dir: std::path::PathBuf,
+
+    /// Canal de release (stable ou nightly/dev)
+    #[arg(short, long, default_value = "stable")]
+    pub channel: String,
+
+    /// Versão SemVer explícita (opcional)
+    #[arg(short, long)]
+    pub version: Option<String>,
+
+    /// Apenas valida e exibe as entregas ativas sem executar despacho
+    #[arg(long, default_value_t = false)]
+    pub dry_run: bool,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -393,6 +415,67 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             );
             println!("  [2/2] Implantação ativa: {}", report.url);
             println!("✓ Publicação de site no Cloudflare Pages concluída.");
+        }
+        Some(Commands::Delivery(args)) => {
+            let config = crate::cd::delivery::DeliveryConfig::load_from_repo_dir(&args.dir)?;
+            let active = config.active_deliveries_summary();
+            println!(
+                "★ [KOMBINAT] Processando delivery.toml para '{}' (canal: {})...",
+                config.project_name, args.channel
+            );
+            println!("  Frentes ativas detectadas ({}):", active.len());
+            for f in &active {
+                println!("    • {}", f);
+            }
+
+            if args.dry_run {
+                println!("✓ [DRY-RUN] Validação do delivery.toml concluída.");
+                return Ok(ExitCode::SUCCESS);
+            }
+
+            if let Some(ref s) = config.sites {
+                let site_dir = args.dir.join(&s.dir);
+                let pages_cfg = crate::cd::pages::CloudflarePagesConfig::from_env();
+                if site_dir.exists() {
+                    let rep = crate::cd::pages::publish_pages_site(
+                        &s.name, &site_dir, "main", &pages_cfg,
+                    )?;
+                    println!("  ✓ Site publicado com sucesso: {}", rep.url);
+                } else {
+                    println!("  ⚠ Diretório de site '{:?}' não encontrado.", site_dir);
+                }
+            }
+
+            if let Some(ref sv) = config.services {
+                let ssh_cfg = crate::cd::ssh_deploy::SshDeployConfig::from_env(&sv.node);
+                let tag = args.version.clone().unwrap_or_else(|| "latest".to_string());
+                let outcome = crate::cd::ssh_deploy::execute_stack_deploy(
+                    &sv.stack,
+                    &tag,
+                    &sv.previous_tag,
+                    &ssh_cfg,
+                    |_url| {
+                        if ssh_cfg.simulated {
+                            true
+                        } else {
+                            crate::cd::ssh_deploy::check_http_health(&sv.healthz)
+                        }
+                    },
+                )?;
+                match outcome {
+                    crate::cd::ssh_deploy::DeployOutcome::Success => {
+                        println!("  ✓ Stack '{}' implantada em {}", sv.stack, sv.node);
+                    }
+                    crate::cd::ssh_deploy::DeployOutcome::RolledBack { reason } => {
+                        println!(
+                            "  ⚠ Stack '{}' falhou e foi revertida: {}",
+                            sv.stack, reason
+                        );
+                    }
+                }
+            }
+
+            println!("✓ Orquestração de entrega concluída.");
         }
         None => {
             use clap::CommandFactory;
