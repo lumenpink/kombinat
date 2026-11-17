@@ -143,3 +143,13 @@ Para garantir autonomia total a cada repositório e eliminar acoplamento rígido
 ### 10.2 Árvore de Decisão Técnica (Natasha)
 - **Por que nomes agnósticos (`binaries`, `mobile`, `sites`)?** Evita amarrar a especificação pública a nomes internos da fábrica (`banca`, `pratilera`), permitindo distribuição em outros repositórios/lojas (GitHub, F-Droid, NeoCities).
 - **Por que presença ativa sem boilerplate?** Evita dezenas de linhas desnecessárias de `enabled = false` em projetos que publicam apenas um tipo de artefato.
+
+## 11. Purga de Módulos Arcaicos e Confinamento Hermético
+
+### 11.1 Desacoplamento de Grafo e Workspace
+Os módulos arcaicos `graph.rs` e `worker.rs` foram purgados:
+1. **Grafo de Dependências e Cascade:** Centralizado no `gossnab` (`gossnab cascade`), que analisa árvores de dependência e dispara novos builds na forja. O Kombinat não resolve nem despacha bumps em outros repositórios.
+2. **Confinamento do Host:** O Kombinat não realiza auditoria de workspace nem clones locais no host (`worker.rs`). Opera exclusivamente confinado com acesso a `/data` e `/etc/gossnab/keys`, recebendo artefatos do Generic Package Registry da Gambi.
+
+### 11.2 Árvore de Decisão Técnica (Natasha)
+- **Por que purgar e não manter deprecado?** Elimina dívida técnica, previne que código novo use o Kombinat para alterar o workspace do desenvolvedor e mantém a base de código 100% alinhada à sua função primária: entrega contínua.

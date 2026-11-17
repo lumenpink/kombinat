@@ -5,13 +5,6 @@ fn test_gossnab_client_api_contract() {
     let client = GossnabClient::new("https://gossnab.2lp.in/api/v1");
     assert_eq!(client.base_url(), "https://gossnab.2lp.in/api/v1");
 
-    // Test URL construction for downstream resolution
-    let downstream_url = client.downstreams_url("joaju-pedigree");
-    assert_eq!(
-        downstream_url,
-        "https://gossnab.2lp.in/api/v1/packages/joaju-pedigree/downstreams"
-    );
-
     // Test Staging Purge URL for Gambi package registry
     let purge_url = GossnabClient::gambi_package_url(
         "https://gambi.2lp.in",
@@ -40,8 +33,4 @@ fn test_gossnab_client_api_contract() {
     // Mutation Test: trailing slashes are normalized
     let slash_client = GossnabClient::new("https://gossnab.2lp.in/api/v1///");
     assert_eq!(slash_client.base_url(), "https://gossnab.2lp.in/api/v1");
-    assert_eq!(
-        slash_client.downstreams_url("joaju"),
-        "https://gossnab.2lp.in/api/v1/packages/joaju/downstreams"
-    );
 }
