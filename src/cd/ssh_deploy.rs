@@ -1,13 +1,71 @@
+use std::env;
+use std::io;
+use std::path::PathBuf;
+use std::process::Command;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeployOutcome {
     Success,
     RolledBack { reason: String },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshDeployConfig {
+    pub host: String,
+    pub user: String,
+    pub key_path: PathBuf,
+    pub timeout_secs: u64,
+    pub simulated: bool,
+}
+
+impl Default for SshDeployConfig {
+    fn default() -> Self {
+        Self {
+            host: "obione".to_string(),
+            user: "lumen".to_string(),
+            key_path: PathBuf::from("/etc/gossnab/keys/deploy_key"),
+            timeout_secs: 15,
+            simulated: false,
+        }
+    }
+}
+
+impl SshDeployConfig {
+    pub fn from_env(host: &str) -> Self {
+        let user = env::var("DEPLOY_SSH_USER").unwrap_or_else(|_| "lumen".to_string());
+        let key_path = env::var("DEPLOY_SSH_KEY")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("/etc/gossnab/keys/deploy_key"));
+        let simulated = env::var("KOMBINAT_SIMULATED_SSH").is_ok() || !key_path.exists();
+
+        Self {
+            host: host.to_string(),
+            user,
+            key_path,
+            timeout_secs: 15,
+            simulated,
+        }
+    }
+}
+
 pub fn build_stack_deploy_commands(slug: &str) -> Vec<String> {
     vec![
         format!("docker compose -f ~/stacks/{}/compose.yaml pull", slug),
         format!("docker compose -f ~/stacks/{}/compose.yaml up -d", slug),
+        "docker image prune -f".to_string(),
+    ]
+}
+
+pub fn build_tagged_stack_deploy_commands(slug: &str, tag: &str) -> Vec<String> {
+    vec![
+        format!(
+            "IMAGE_TAG={} docker compose -f ~/stacks/{}/compose.yaml pull",
+            tag, slug
+        ),
+        format!(
+            "IMAGE_TAG={} docker compose -f ~/stacks/{}/compose.yaml up -d",
+            tag, slug
+        ),
         "docker image prune -f".to_string(),
     ]
 }
@@ -19,11 +77,83 @@ where
     health_check("http://127.0.0.1:8080/healthz")
 }
 
+pub fn check_http_health(url: &str) -> bool {
+    ureq::get(url)
+        .call()
+        .map(|r| r.status().as_u16() == 200)
+        .unwrap_or(false)
+}
+
 pub fn build_rollback_command(slug: &str, previous_tag: &str) -> String {
     format!(
         "IMAGE_TAG={} docker compose -f ~/stacks/{}/compose.yaml up -d",
         previous_tag, slug
     )
+}
+
+pub fn execute_ssh_command(config: &SshDeployConfig, command: &str) -> Result<String, io::Error> {
+    if config.simulated {
+        return Ok(format!("[simulated-ssh-output] {}", command));
+    }
+
+    let target = format!("{}@{}", config.user, config.host);
+    let output = Command::new("ssh")
+        .arg("-i")
+        .arg(&config.key_path)
+        .arg("-o")
+        .arg("StrictHostKeyChecking=accept-new")
+        .arg(&target)
+        .arg(command)
+        .output()?;
+
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    } else {
+        let err_msg = String::from_utf8_lossy(&output.stderr).to_string();
+        Err(io::Error::other(format!(
+            "Falha ao executar comando SSH em {}: {}",
+            target, err_msg
+        )))
+    }
+}
+
+pub fn execute_stack_deploy<F>(
+    stack: &str,
+    tag: &str,
+    previous_tag: &str,
+    config: &SshDeployConfig,
+    health_check: F,
+) -> Result<DeployOutcome, Box<dyn std::error::Error>>
+where
+    F: FnOnce(&str) -> bool,
+{
+    let commands = build_tagged_stack_deploy_commands(stack, tag);
+    for cmd in commands {
+        execute_ssh_command(config, &cmd)?;
+    }
+
+    let probe_url = format!("http://{}:8080/healthz", config.host);
+    let healthy = health_check(&probe_url);
+
+    if healthy {
+        Ok(DeployOutcome::Success)
+    } else {
+        let rollback_cmd = build_rollback_command(stack, previous_tag);
+        let _ = execute_ssh_command(config, &rollback_cmd);
+        Ok(DeployOutcome::RolledBack {
+            reason: format!("Health probe failed for {}", stack),
+        })
+    }
+}
+
+pub fn execute_stack_rollback(
+    stack: &str,
+    tag: &str,
+    config: &SshDeployConfig,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let rollback_cmd = build_rollback_command(stack, tag);
+    execute_ssh_command(config, &rollback_cmd)?;
+    Ok(())
 }
 
 pub fn execute_mock_deploy<F>(stack: &str, _previous_tag: &str, health_check: F) -> DeployOutcome

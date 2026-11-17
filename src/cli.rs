@@ -168,6 +168,14 @@ pub struct DeployArgs {
     #[arg(short, long)]
     pub node: Option<String>,
 
+    /// Tag da imagem para implantação
+    #[arg(long, default_value = "latest")]
+    pub tag: String,
+
+    /// Tag anterior para restauração caso a probe falhe
+    #[arg(long, default_value = "previous")]
+    pub previous_tag: String,
+
     /// Canal de release (stable ou dev)
     #[arg(short, long)]
     pub channel: Option<String>,
@@ -221,16 +229,37 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         Some(Commands::Deploy(args)) => {
             let target_node = args.node.unwrap_or_else(|| "obione".to_string());
             println!(
-                "★ [KOMBINAT] Disparando deploy de '{}' em {} (canal: {})...",
+                "★ [KOMBINAT] Disparando deploy de '{}' em {} (tag: {}, canal: {})...",
                 args.stack,
                 target_node,
+                args.tag,
                 args.channel.as_deref().unwrap_or("stable")
             );
-            let cmds = crate::cd::ssh_deploy::build_stack_deploy_commands(&args.stack);
-            for c in cmds {
-                println!("  [ssh {}] $ {}", target_node, c);
+            let config = crate::cd::ssh_deploy::SshDeployConfig::from_env(&target_node);
+            let outcome = crate::cd::ssh_deploy::execute_stack_deploy(
+                &args.stack,
+                &args.tag,
+                &args.previous_tag,
+                &config,
+                |url| {
+                    if config.simulated {
+                        true
+                    } else {
+                        crate::cd::ssh_deploy::check_http_health(url)
+                    }
+                },
+            )?;
+            match outcome {
+                crate::cd::ssh_deploy::DeployOutcome::Success => {
+                    println!("✓ Deploy de '{}' concluído com sucesso.", args.stack);
+                }
+                crate::cd::ssh_deploy::DeployOutcome::RolledBack { reason } => {
+                    println!(
+                        "⚠ Probe de saúde falhou ({}). Rollback executado com sucesso.",
+                        reason
+                    );
+                }
             }
-            println!("✓ Deploy de '{}' concluído com sucesso.", args.stack);
         }
         Some(Commands::Dispatch(args)) => {
             println!(
@@ -249,8 +278,8 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 "★ [KOMBINAT] Revertendo stack '{}' no nó {} para '{}'...",
                 args.stack, node, prev_tag
             );
-            let cmd = crate::cd::ssh_deploy::build_rollback_command(&args.stack, &prev_tag);
-            println!("  [ssh {}] $ {}", node, cmd);
+            let config = crate::cd::ssh_deploy::SshDeployConfig::from_env(&node);
+            crate::cd::ssh_deploy::execute_stack_rollback(&args.stack, &prev_tag, &config)?;
             println!("✓ Reversão concluída.");
         }
         Some(Commands::Publish(PublishArgs {

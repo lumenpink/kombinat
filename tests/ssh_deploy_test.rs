@@ -30,7 +30,7 @@ fn test_deploy_verification_and_rollback() {
 
 #[test]
 fn test_execute_stack_deploy_full_cycle_success() {
-    use kombinat::cd::ssh_deploy::{execute_stack_deploy, DeployOutcome, SshDeployConfig};
+    use kombinat::cd::ssh_deploy::{DeployOutcome, SshDeployConfig, execute_stack_deploy};
     use std::path::PathBuf;
 
     let config = SshDeployConfig {
@@ -49,7 +49,7 @@ fn test_execute_stack_deploy_full_cycle_success() {
 
 #[test]
 fn test_execute_stack_deploy_full_cycle_failure_triggers_rollback() {
-    use kombinat::cd::ssh_deploy::{execute_stack_deploy, DeployOutcome, SshDeployConfig};
+    use kombinat::cd::ssh_deploy::{DeployOutcome, SshDeployConfig, execute_stack_deploy};
     use std::path::PathBuf;
 
     let config = SshDeployConfig {
