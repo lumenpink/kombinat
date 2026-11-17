@@ -125,3 +125,21 @@ Para nós de infraestrutura remota gerenciados via SSH (`obizero`, `obione`, `ob
 - **Por que SSH direto e não agentes como Nomad, Kubernetes ou Portainer?**
   Nossa infraestrutura roda nós dedicados enxutos. Execução remota SSH com Docker Compose evita overhead computacional de control-planes pesados e mantém a rastreabilidade total no log do Kombinat.
 - **Alternativa descartada:** Usar Docker Swarm ou Kubernetes. Descartado para manter a simplicidade operacional, consumo mínimo de memória e robustez em servidores bare-metal modestos.
+
+## 10. Manifesto Declarativo de Entrega (.gost/delivery.toml)
+
+### 10.1 Convenção sobre Configuração e Presença Ativa
+Para garantir autonomia total a cada repositório e eliminar acoplamento rígido de nomenclatura:
+1. **Presença Ativa:** Não há campos `enabled = true/false`. A simples presença de uma seção (`[binaries]`, `[artifacts]`, `[mobile]`, `[sites]`, `[services]`) no `.gost/delivery.toml` ativa a respectiva entrega. Ausência da seção significa que o projeto não realiza aquela publicação.
+2. **Defaults da Kollontai:**
+   - `name`: Herda o identificador base do repositório/projeto.
+   - `retention`: Herda 5 estáveis / 10 nightlies.
+   - `dir` em `[sites]`: Herda `site/`.
+   - `target`: Assume os destinos padrão do ecossistema (`banca`, `pratilera`, `cloudflare-r2`, `cloudflare-pages`), aceitando alvos customizados.
+3. **Subcomando Operacional:**
+   `kn delivery [DIR] [--channel <c>] [--version <v>]`
+   Lê `.gost/delivery.toml` do repositório indicado e executa sequencialmente todas as entregas ativas.
+
+### 10.2 Árvore de Decisão Técnica (Natasha)
+- **Por que nomes agnósticos (`binaries`, `mobile`, `sites`)?** Evita amarrar a especificação pública a nomes internos da fábrica (`banca`, `pratilera`), permitindo distribuição em outros repositórios/lojas (GitHub, F-Droid, NeoCities).
+- **Por que presença ativa sem boilerplate?** Evita dezenas de linhas desnecessárias de `enabled = false` em projetos que publicam apenas um tipo de artefato.
