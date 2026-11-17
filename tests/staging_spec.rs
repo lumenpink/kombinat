@@ -1,6 +1,6 @@
-use flate2::write::GzEncoder;
 use flate2::Compression;
-use kombinat::cd::staging::{unpack_site_tarball, StagingPackageDownloader};
+use flate2::write::GzEncoder;
+use kombinat::cd::staging::{StagingPackageDownloader, unpack_site_tarball};
 use std::fs;
 use tempfile::tempdir;
 
@@ -31,10 +31,12 @@ fn test_unpack_site_tarball_extracts_all_nested_files() {
     header_css.set_cksum();
     tar.append(&header_css, &content_css[..]).unwrap();
 
-    tar.finish().unwrap();
+    let enc = tar.into_inner().unwrap();
+    enc.finish().unwrap();
 
     // Desempacota usando a função da lib
-    let extracted_count = unpack_site_tarball(&tar_path, &dest_dir).expect("Unpack deve ter sucesso");
+    let extracted_count =
+        unpack_site_tarball(&tar_path, &dest_dir).expect("Unpack deve ter sucesso");
     assert_eq!(extracted_count, 2);
 
     assert!(dest_dir.join("index.html").exists());
@@ -70,4 +72,51 @@ fn test_staging_downloader_url_format() {
         url,
         "https://gambi.2lp.in/api/packages/lumen/generic/travesti/1.0.0/site.tar.gz"
     );
+}
+
+#[test]
+fn test_mutation_unpack_missing_tarball_fails_fast() {
+    let tmp = tempdir().unwrap();
+    let missing_path = tmp.path().join("missing.tar.gz");
+    let dest_dir = tmp.path().join("unpacked");
+    let res = unpack_site_tarball(&missing_path, &dest_dir);
+    assert!(res.is_err());
+    assert!(res.unwrap_err().contains("não encontrado"));
+}
+
+#[test]
+fn test_mutation_downloader_normalizes_forge_trailing_slashes() {
+    let dl =
+        StagingPackageDownloader::new("https://gambi.2lp.in///", "tok", "lumen", "joaju", "2.0.0");
+    let url = dl.download_url("site.tar.gz");
+    assert_eq!(
+        url,
+        "https://gambi.2lp.in/api/packages/lumen/generic/joaju/2.0.0/site.tar.gz"
+    );
+}
+
+#[test]
+fn test_dispatch_staged_site_network_error_on_offline_forge() {
+    let tmp = tempdir().unwrap();
+    let dl = StagingPackageDownloader::new(
+        "http://127.0.0.1:49999",
+        "tok",
+        "lumen",
+        "travesti",
+        "1.0.0",
+    );
+    let pages_cfg = kombinat::cd::pages::CloudflarePagesConfig {
+        account_id: "test-acc".to_string(),
+        api_token: "test-token".to_string(),
+        simulated: true,
+    };
+    let res = kombinat::cd::staging::dispatch_staged_site(
+        &dl,
+        "site.tar.gz",
+        tmp.path(),
+        "travesti",
+        "main",
+        &pages_cfg,
+    );
+    assert!(res.is_err());
 }
