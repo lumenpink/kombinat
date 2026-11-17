@@ -95,3 +95,16 @@ Para pacotes de código-fonte, tarballs, SBOMs e assets avulsos:
 ### 7.2 Árvore de Decisão Técnica (Natasha)
 - **Por que separar da Banca?** A Banca é estritamente indexada para executáveis binários via `banca.json`. Misturar SBOMs, assinaturas avulsas e tarballs quebraria os clientes leves que consultam a Banca.
 - **Alternativa descartada:** Subir artefatos no GitHub Releases. Descartado para manter autonomia e soberania sobre nossa infraestrutura de distribuição.
+
+## 8. Especificação de Publicação de Sites Estáticos (Cloudflare Pages)
+
+### 8.1 Direct Upload via API REST
+Para documentações compiladas (GOST specs, mdBook), manuais técnicos e landing pages:
+1. **Subcomando:** `kn publish site <app> <dir> [--branch <branch>] [--commit-hash <hash>]`.
+2. **Varredura Recursiva:** Coleta todos os arquivos estáticos, calcula hashes individuais e tamanho agregado do bundle.
+3. **Despacho Direto via API REST:** Envia diretamente para `https://api.cloudflare.com/client/v4/accounts/{account_id}/pages/projects/{project_name}/deployments` usando `CLOUDFLARE_API_TOKEN`.
+4. **Relatório de Implantação:** Retorna o ID da implantação, total de arquivos despachados e URL canônica/preview (`https://{project}.pages.dev`).
+
+### 8.2 Árvore de Decisão Técnica (Natasha)
+- **Por que Direct Upload via API nativa e não Wrangler CLI?** O Wrangler exige runtime Node.js e gerenciador npm no contêiner. O Kombinat utiliza chamadas HTTP nativas leves (`ureq`), mantendo a imagem de produção enxuta, rápida e sem dependências pesadas de runtime externo.
+- **Alternativa descartada:** Servir sites estáticos a partir de bucket cru S3/R2. Descartado porque o Cloudflare Pages fornece compressão automática, cache inteligente na borda, headers SPA e deploy previews atômicos.
