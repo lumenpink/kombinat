@@ -95,3 +95,16 @@ fn test_mutation_publish_artifact_missing_file_fails() {
     );
     assert!(result.is_err(), "deve falhar se o arquivo não existir");
 }
+
+#[test]
+fn test_mutation_object_key_trims_slashes() {
+    let key = build_artifact_object_key("/custom-prefix/", "/app/", "/v1.0/", "/file.xml");
+    assert_eq!(key, "custom-prefix/app/v1.0/file.xml");
+}
+
+#[test]
+fn test_mutation_infer_content_type_additional_extensions() {
+    assert_eq!(infer_content_type("doc.pdf"), "application/pdf");
+    assert_eq!(infer_content_type("manifest.xml"), "application/xml");
+    assert_eq!(infer_content_type("key.minisig"), "text/plain");
+}
