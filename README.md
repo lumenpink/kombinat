@@ -10,12 +10,13 @@ O **Kombinat** é o motor autônomo responsável pela entrega contínua do ecoss
 3. **Propagação em Cascata:** Propaga bumps de dependências a jusante (downstream) em resposta a novas releases no ecossistema.
 4. **Isolamento de Segurança:** Opera exclusivamente confinado na rede privada local, atuando como cliente ativo unidirecional sem portas de escuta públicas.
 
-## 🐳 Conteinerização
+## ⚙️ Arquitetura CLI & Execução
 
-O Kombinat executa em container isolado na rede privada interna sob usuário não-root (`1000:1000`):
+O Kombinat opera como uma ferramenta CLI especialista (`kn`) executada sob demanda diretamente pelo `gossnabd` ou manualmente pelo operador. Ele não executa como serviço de longa duração nem requer contêiner próprio, sendo integrado diretamente à imagem do Gossnab.
 
 ```bash
-docker compose up -d
+# Exibir diagnóstico e comandos disponíveis
+kn --help
 ```
 
 ## 📋 Conformidade GOST
