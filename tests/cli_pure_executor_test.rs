@@ -76,3 +76,20 @@ fn test_docker_and_compose_manifests_are_purged() {
         "compose.yaml deve ser purgado do Kombinat"
     );
 }
+
+#[test]
+fn test_mutation_readme_purged_container_instructions() {
+    let readme = std::fs::read_to_string("README.md").expect("README deve existir");
+    assert!(
+        !readme.contains("## 🐳 Conteinerização"),
+        "README não deve conter seção legada de conteinerização autônoma"
+    );
+    assert!(
+        !readme.contains("O Kombinat executa em container isolado na rede privada"),
+        "README não deve instruir execução própria em contêiner autônomo"
+    );
+    assert!(
+        readme.contains("## ⚙️ Arquitetura CLI & Execução"),
+        "README deve documentar arquitetura CLI sob demanda"
+    );
+}
