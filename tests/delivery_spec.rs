@@ -94,3 +94,51 @@ domain = "docs.2lp.in"
 
     assert!(config.sites.is_some());
 }
+
+#[test]
+fn test_mutation_missing_delivery_toml_returns_not_found() {
+    let dir = tempdir().unwrap();
+    let result = DeliveryConfig::load_from_repo_dir(dir.path());
+    assert!(result.is_err(), "deve falhar se delivery.toml não existir");
+}
+
+#[test]
+fn test_mutation_active_deliveries_summary() {
+    let toml = r#"
+[sites]
+domain = "site.2lp.in"
+
+[services]
+stack = "my-service"
+"#;
+    let config = DeliveryConfig::from_toml(toml, "sample").unwrap();
+    let summary = config.active_deliveries_summary();
+    assert_eq!(summary.len(), 2);
+    assert!(summary[0].contains("sites"));
+    assert!(summary[1].contains("services"));
+}
+
+#[test]
+fn test_cli_parsing_delivery_command() {
+    use clap::Parser;
+    use kombinat::cli::{Cli, Commands};
+
+    let args = [
+        "kn",
+        "delivery",
+        "/tmp/project",
+        "--channel",
+        "nightly",
+        "--dry-run",
+    ];
+
+    let cli = Cli::try_parse_from(args).expect("parsing kn delivery must succeed");
+    match cli.command {
+        Some(Commands::Delivery(d)) => {
+            assert_eq!(d.dir, std::path::PathBuf::from("/tmp/project"));
+            assert_eq!(d.channel, "nightly");
+            assert!(d.dry_run);
+        }
+        _ => panic!("deve parsear como Commands::Delivery"),
+    }
+}
