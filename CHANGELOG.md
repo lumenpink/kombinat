@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- **docker:** purgar Dockerfile, compose.yaml e testes legados de containerizacao (closes #17)
+
 ### Changed
 - **arch:** converter kombinat em executor cli puro e purgar servidor daemon axum (closes #16)
 

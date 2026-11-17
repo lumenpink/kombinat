@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "kombinat"
-version = "0.1.0-dev.63+20261116.38d55a9"
+version = "0.1.0-dev.64+20261116.65ec512"
 dependencies = [
  "clap",
  "semver",
