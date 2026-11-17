@@ -1,0 +1,56 @@
+use kombinat::cd::artifacts::{
+    build_artifact_object_key, infer_content_type, publish_artifact, ArtifactConfig,
+};
+use std::fs;
+use tempfile::tempdir;
+
+#[test]
+fn test_build_artifact_object_key() {
+    let key = build_artifact_object_key("artifacts", "cccp", "3.0.0", "cccp-v3.0.0.tar.gz");
+    assert_eq!(key, "artifacts/cccp/3.0.0/cccp-v3.0.0.tar.gz");
+
+    let custom = build_artifact_object_key("sbom", "gossnab", "1.0.0", "sbom.json");
+    assert_eq!(custom, "sbom/gossnab/1.0.0/sbom.json");
+}
+
+#[test]
+fn test_infer_content_type() {
+    assert_eq!(infer_content_type("archive.tar.gz"), "application/gzip");
+    assert_eq!(infer_content_type("package.zip"), "application/zip");
+    assert_eq!(infer_content_type("sbom.json"), "application/json");
+    assert_eq!(infer_content_type("checksums.txt"), "text/plain");
+    assert_eq!(
+        infer_content_type("binary.bin"),
+        "application/octet-stream"
+    );
+}
+
+#[test]
+fn test_publish_artifact_computes_hash_and_metadata() {
+    let dir = tempdir().unwrap();
+    let file_path = dir.path().join("bundle.tar.gz");
+    fs::write(&file_path, b"dummy tarball content for artifact test").unwrap();
+
+    let config = ArtifactConfig {
+        target_prefix: "releases".to_string(),
+        public_base_url: "https://artifacts.2lp.in".to_string(),
+        force: false,
+    };
+
+    let report = publish_artifact(&file_path, "matraca", "2.1.0", "stable", &config)
+        .expect("publishing artifact must succeed");
+
+    assert_eq!(report.app, "matraca");
+    assert_eq!(report.version, "2.1.0");
+    assert_eq!(report.content_type, "application/gzip");
+    assert_eq!(
+        report.object_key,
+        "releases/matraca/2.1.0/bundle.tar.gz"
+    );
+    assert_eq!(
+        report.public_url,
+        "https://artifacts.2lp.in/releases/matraca/2.1.0/bundle.tar.gz"
+    );
+    assert!(!report.sha256.is_empty());
+    assert_eq!(report.size_bytes, 39);
+}
