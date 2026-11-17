@@ -120,3 +120,18 @@ fn test_dispatch_staged_site_network_error_on_offline_forge() {
     );
     assert!(res.is_err());
 }
+
+#[test]
+fn test_mutation_download_url_encodes_components_accurately() {
+    let dl = StagingPackageDownloader::new(
+        "https://forge.example.com",
+        "tok",
+        "myorg",
+        "myapp",
+        "3.2.1",
+    );
+    assert_eq!(
+        dl.download_url("bundle.tar.gz"),
+        "https://forge.example.com/api/packages/myorg/generic/myapp/3.2.1/bundle.tar.gz"
+    );
+}
