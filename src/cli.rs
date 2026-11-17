@@ -52,6 +52,22 @@ pub enum PublishCommands {
 
     /// Publica artefato genérico no Cloudflare R2
     Artifact(PublishArtifactArgs),
+
+    /// Publica site estático no Cloudflare Pages
+    Site(PublishSiteArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct PublishSiteArgs {
+    /// Nome/slug do projeto no Cloudflare Pages
+    pub app: String,
+
+    /// Diretório contendo os assets estáticos compilados (ex: dist, site, book)
+    pub dir: std::path::PathBuf,
+
+    /// Branch de implantação
+    #[arg(short, long, default_value = "main")]
+    pub branch: String,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -331,6 +347,23 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             println!("  [2/3] Integridade SHA-256: {}", report.sha256);
             println!("  [3/3] URL canônica: {}", report.public_url);
             println!("✓ Publicação de artefato finalizada com sucesso.");
+        }
+        Some(Commands::Publish(PublishArgs {
+            command: PublishCommands::Site(args),
+        })) => {
+            println!(
+                "★ [KOMBINAT] Despachando site estático '{}' para Cloudflare Pages...",
+                args.app
+            );
+            let config = crate::cd::pages::CloudflarePagesConfig::from_env();
+            let report =
+                crate::cd::pages::publish_pages_site(&args.app, &args.dir, &args.branch, &config)?;
+            println!(
+                "  [1/2] Total de assets despachados: {} ({} bytes)",
+                report.files_count, report.total_bytes
+            );
+            println!("  [2/2] Implantação ativa: {}", report.url);
+            println!("✓ Publicação de site no Cloudflare Pages concluída.");
         }
         None => {
             use clap::CommandFactory;

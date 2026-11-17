@@ -1,6 +1,4 @@
-use kombinat::cd::pages::{
-    collect_site_assets, publish_pages_site, CloudflarePagesConfig,
-};
+use kombinat::cd::pages::{CloudflarePagesConfig, collect_site_assets, publish_pages_site};
 use std::fs;
 use tempfile::tempdir;
 
@@ -10,7 +8,11 @@ fn test_collect_site_assets_recursively() {
     let site_root = dir.path().join("dist");
     fs::create_dir_all(site_root.join("assets")).unwrap();
 
-    fs::write(site_root.join("index.html"), b"<!doctype html><html></html>").unwrap();
+    fs::write(
+        site_root.join("index.html"),
+        b"<!doctype html><html></html>",
+    )
+    .unwrap();
     fs::write(site_root.join("assets/style.css"), b"body { color: red; }").unwrap();
 
     let assets = collect_site_assets(&site_root).expect("must scan assets");
@@ -39,4 +41,49 @@ fn test_publish_pages_site_simulation_report() {
     assert_eq!(report.project_name, "gost-manual");
     assert_eq!(report.files_count, 1);
     assert!(report.url.contains("gost-manual.pages.dev"));
+}
+
+#[test]
+fn test_cli_parsing_publish_site() {
+    use clap::Parser;
+    use kombinat::cli::{Cli, Commands, PublishCommands};
+
+    let args = [
+        "kn",
+        "publish",
+        "site",
+        "matraca-docs",
+        "/tmp/site",
+        "--branch",
+        "main",
+    ];
+
+    let cli = Cli::try_parse_from(args).expect("parsing kn publish site must succeed");
+    match cli.command {
+        Some(Commands::Publish(p)) => match p.command {
+            PublishCommands::Site(s) => {
+                assert_eq!(s.app, "matraca-docs");
+                assert_eq!(s.dir, std::path::PathBuf::from("/tmp/site"));
+                assert_eq!(s.branch, "main");
+            }
+            _ => panic!("deve ser PublishCommands::Site"),
+        },
+        _ => panic!("deve parsear como Publish"),
+    }
+}
+
+#[test]
+fn test_mutation_publish_empty_dir_rejected() {
+    let dir = tempdir().unwrap();
+    let empty_site = dir.path().join("empty");
+    fs::create_dir_all(&empty_site).unwrap();
+
+    let config = CloudflarePagesConfig {
+        account_id: "test".to_string(),
+        api_token: "test".to_string(),
+        simulated: true,
+    };
+
+    let result = publish_pages_site("empty-site", &empty_site, "main", &config);
+    assert!(result.is_err(), "deve rejeitar diretório vazio sem assets");
 }
