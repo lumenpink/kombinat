@@ -82,3 +82,16 @@ A Banca distribui binários universais através do Cloudflare R2:
 ### 6.2 Árvore de Decisão Técnica (Natasha)
 - **Por que Cloudflare R2 para a Banca?** Zero custo de tráfego de saída (*egress free*) e alta performance de distribuição global via CDN.
 - **Por que purga imediata na Gambi?** O servidor da forja possui armazenamento local finito; runners de CI usam o registry de pacotes apenas como staging efêmero de trânsito.
+
+## 7. Especificação de Artefatos Genéricos no Cloudflare R2
+
+### 7.1 Layout e Regras de Publicação
+Para pacotes de código-fonte, tarballs, SBOMs e assets avulsos:
+1. **Subcomando:** `kn publish artifact <arquivo> --app <app> --version <semver> [--channel <channel>] [--target-prefix <prefix>]`.
+2. **Chave Canônica:** `{target_prefix}/{app}/{version}/{filename}` (prefixo padrão: `artifacts`).
+3. **Imutabilidade Estrita em Release Estável:** Caso o canal seja `stable`, proíbe sobrescrita sem flag explícita `--force` para resguardar a integridade histórica.
+4. **Auditoria de Integridade:** Gera relatório contendo SHA-256, tamanho em bytes e URL canônica.
+
+### 7.2 Árvore de Decisão Técnica (Natasha)
+- **Por que separar da Banca?** A Banca é estritamente indexada para executáveis binários via `banca.json`. Misturar SBOMs, assinaturas avulsas e tarballs quebraria os clientes leves que consultam a Banca.
+- **Alternativa descartada:** Subir artefatos no GitHub Releases. Descartado para manter autonomia e soberania sobre nossa infraestrutura de distribuição.
