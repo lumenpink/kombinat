@@ -1,8 +1,7 @@
 use kombinat::cd::pratilera::{
-    apply_pratilera_retention, publish_apk, sign_apk, ApkSignatureConfig, PratileraConfig,
+    ApkSignatureConfig, PratileraConfig, apply_pratilera_retention, publish_apk, sign_apk,
 };
 use std::fs;
-use std::path::PathBuf;
 use tempfile::tempdir;
 
 #[test]
@@ -19,6 +18,7 @@ fn test_sign_apk_and_integrity_check() {
         keystore_path,
         key_alias: "production".to_string(),
         keystore_password: Some("secret".to_string()),
+        simulated: true,
     };
 
     let signed = sign_apk(&apk_path, &config).expect("signing must succeed in simulated env");

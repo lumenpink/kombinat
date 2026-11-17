@@ -31,6 +31,51 @@ pub enum Commands {
 
     /// Reverte uma stack conteinerizada para a versão/tag estável anterior
     Rollback(RollbackArgs),
+
+    /// Operações de publicação de artefatos, APKs, sites e pacotes
+    Publish(PublishArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct PublishArgs {
+    #[command(subcommand)]
+    pub command: PublishCommands,
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum PublishCommands {
+    /// Assina e publica APK na Pratilera com política de retenção
+    Apk(PublishApkArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct PublishApkArgs {
+    /// Caminho do arquivo APK (assinado ou não assinado)
+    pub apk: std::path::PathBuf,
+
+    /// Nome/identificador do aplicativo móvel
+    #[arg(short, long)]
+    pub app: String,
+
+    /// Versão SemVer
+    #[arg(short, long)]
+    pub version: String,
+
+    /// Canal de release (stable ou nightly/dev)
+    #[arg(short, long, default_value = "stable")]
+    pub channel: String,
+
+    /// Diretório de destino do repositório da Pratilera
+    #[arg(long)]
+    pub repo_dir: Option<std::path::PathBuf>,
+
+    /// Caminho para a keystore de assinatura
+    #[arg(long)]
+    pub keystore: Option<std::path::PathBuf>,
+
+    /// Limite de versões retidas (descarte automático de antigas)
+    #[arg(long, default_value_t = 5)]
+    pub retention: usize,
 }
 
 #[derive(Args, Debug, Clone, Default)]
@@ -133,6 +178,57 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             let cmd = crate::cd::ssh_deploy::build_rollback_command(&args.stack, &prev_tag);
             println!("  [ssh {}] $ {}", node, cmd);
             println!("✓ Reversão concluída.");
+        }
+        Some(Commands::Publish(PublishArgs {
+            command: PublishCommands::Apk(args),
+        })) => {
+            println!(
+                "★ [KOMBINAT] Processando publicação de APK '{}-{}'...",
+                args.app, args.version
+            );
+            let keystore_path = args
+                .keystore
+                .unwrap_or_else(|| std::path::PathBuf::from("/etc/gossnab/keys/release.keystore"));
+            let sig_config = crate::cd::pratilera::ApkSignatureConfig {
+                keystore_path,
+                key_alias: "production".to_string(),
+                keystore_password: None,
+                simulated: false,
+            };
+
+            let signed = crate::cd::pratilera::sign_apk(&args.apk, &sig_config)?;
+            println!("  [1/3] Assinatura v2/v3 concluída: {:?}", signed);
+
+            let repo_dir = args
+                .repo_dir
+                .unwrap_or_else(|| std::path::PathBuf::from("/var/www/pratilera/repo"));
+            let pratilera_config = crate::cd::pratilera::PratileraConfig {
+                repo_dir: repo_dir.clone(),
+                retention_limit: args.retention,
+            };
+
+            let report = crate::cd::pratilera::publish_apk(
+                &signed,
+                &args.app,
+                &args.version,
+                &args.channel,
+                &pratilera_config,
+            )?;
+            println!(
+                "  [2/3] Upload e indexação concluídos: {:?}",
+                report.destination
+            );
+
+            let purged = crate::cd::pratilera::apply_pratilera_retention(
+                &repo_dir,
+                &args.app,
+                args.retention,
+            )?;
+            println!(
+                "  [3/3] Retenção aplicada ({} versões legadas expurgadas).",
+                purged.len()
+            );
+            println!("✓ Publicação na Pratilera finalizada.");
         }
         None => {
             use clap::CommandFactory;
