@@ -1,15 +1,11 @@
 use kombinat::cd::banca::{
-    apply_banca_retention_and_sync, build_banca_object_key, BancaConfig, BancaEntry, BancaManifest,
+    BancaConfig, BancaEntry, BancaManifest, apply_banca_retention_and_sync, build_banca_object_key,
 };
-use tempfile::tempdir;
 
 #[test]
 fn test_build_banca_object_key() {
     let key = build_banca_object_key("gossnab", "stable", "gossnabd-x86_64-linux");
-    assert_eq!(
-        key,
-        "banca-artifacts/gossnab/stable/gossnabd-x86_64-linux"
-    );
+    assert_eq!(key, "banca-artifacts/gossnab/stable/gossnabd-x86_64-linux");
 }
 
 #[test]
@@ -51,7 +47,10 @@ fn test_banca_retention_purges_excess_manifest_entries_and_objects() {
             version: format!("1.0.{}", i),
             channel: "stable".to_string(),
             platform: "x86_64-unknown-linux-gnu".to_string(),
-            url: format!("https://banca.2lp.in/banca-artifacts/kn/stable/kn-1.0.{}", i),
+            url: format!(
+                "https://banca.2lp.in/banca-artifacts/kn/stable/kn-1.0.{}",
+                i
+            ),
             sha256: format!("hash{}", i),
             size_bytes: 1000,
             published_at: format!("2026-11-16T22:0{}:00Z", i),
@@ -71,4 +70,49 @@ fn test_banca_retention_purges_excess_manifest_entries_and_objects() {
     // Os dois mais antigos (1.0.1 e 1.0.2) devem estar na lista de purga
     assert!(purged_keys.iter().any(|k| k.contains("1.0.1")));
     assert!(purged_keys.iter().any(|k| k.contains("1.0.2")));
+}
+
+#[test]
+fn test_banca_config_defaults_and_env_overrides() {
+    let cfg = BancaConfig::default();
+    assert_eq!(cfg.bucket, "banca-artifacts");
+    assert_eq!(cfg.max_stable, 5);
+    assert_eq!(cfg.max_nightly, 10);
+    assert_eq!(cfg.public_base_url, "https://banca.2lp.in");
+}
+
+#[test]
+fn test_cli_parsing_publish_banca() {
+    use clap::Parser;
+    use kombinat::cli::{Cli, Commands, PublishCommands};
+
+    let args = [
+        "kn",
+        "publish",
+        "banca",
+        "/tmp/kn-x86_64-linux",
+        "--app",
+        "kn",
+        "--version",
+        "0.2.0",
+        "--channel",
+        "stable",
+        "--platform",
+        "x86_64-unknown-linux-gnu",
+    ];
+
+    let cli = Cli::try_parse_from(args).expect("parsing kn publish banca must succeed");
+    match cli.command {
+        Some(Commands::Publish(p)) => match p.command {
+            PublishCommands::Banca(b) => {
+                assert_eq!(b.app, "kn");
+                assert_eq!(b.version, "0.2.0");
+                assert_eq!(b.channel, "stable");
+                assert_eq!(b.platform, "x86_64-unknown-linux-gnu");
+                assert!(b.purge_gambi);
+            }
+            _ => panic!("deve ser PublishCommands::Banca"),
+        },
+        _ => panic!("deve parsear como Publish"),
+    }
 }

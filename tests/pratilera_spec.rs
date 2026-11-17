@@ -154,6 +154,7 @@ fn test_mutation_cli_parsing_publish_apk() {
                 assert_eq!(a.retention, 7);
                 assert_eq!(a.channel, "stable");
             }
+            _ => panic!("deve parsear como PublishCommands::Apk"),
         },
         _ => panic!("deve parsear como PublishCommands::Apk"),
     }
