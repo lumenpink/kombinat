@@ -180,3 +180,4 @@ Na Metanorma GOST v3.0:
 
 ### 13.2 Árvore de Decisão Técnica (Natasha)
 - **Por que purgar GOSTVER no Kombinat agora?** Para alinhar a raiz ao padrão hermético moderno já adotado no CCCP e no Gossnab, evitando divergências na auditoria automatizada do ecossistema.
+- **Resolução do Ticket #26:** Arquivo `GOSTVER` purgado da raiz, regras compiladas em `.gost/rules.toml` (24 checks ativos aprovados com 100%) e manifesto `.gost/delivery.toml` criado. Validado em `tests/hermetic_spec.rs`.
