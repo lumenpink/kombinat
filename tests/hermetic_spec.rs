@@ -22,6 +22,20 @@ fn test_arcaic_modules_are_purged_from_kombinat() {
         !Path::new("docs/specs").exists(),
         "docs/specs não deve existir no repositório"
     );
+    assert!(
+        !Path::new("GOSTVER").exists(),
+        "GOSTVER legado na raiz deve ser purgado no GOST v3.0"
+    );
+}
+
+#[test]
+fn test_kombinat_delivery_manifest_exists() {
+    assert!(
+        Path::new(".gost/delivery.toml").exists(),
+        ".gost/delivery.toml deve existir no Kombinat"
+    );
+    let content = std::fs::read_to_string(".gost/delivery.toml").unwrap();
+    assert!(content.contains("[binaries]"));
 }
 
 #[test]
