@@ -94,7 +94,7 @@ Para pacotes de código-fonte, tarballs, SBOMs e assets avulsos:
 
 ### 7.2 Árvore de Decisão Técnica (Natasha)
 - **Por que separar da Banca?** A Banca é estritamente indexada para executáveis binários via `banca.json`. Misturar SBOMs, assinaturas avulsas e tarballs quebraria os clientes leves que consultam a Banca.
-- **Alternativa descartada:** Subir artefatos no GitHub Releases. Descartado para manter autonomia e soberania sobre nossa infraestrutura de distribuição.
+- **Alternativa descartada:** Subir artefatos no GitHub Releases. Descartado para manter autonomia e controle direto sobre nossa infraestrutura de distribuição.
 
 ## 8. Especificação de Publicação de Sites Estáticos (Cloudflare Pages)
 
