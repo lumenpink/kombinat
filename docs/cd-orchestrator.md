@@ -169,3 +169,14 @@ No fluxo de Continuous Deployment para sites estáticos e documentação:
 - **Por que tarball `site.tar.gz` para sites estáticos?** O Generic Package Registry de forjas Git (Forgejo/Gitea/GitHub) armazena arquivos individuais ou blobs versionados. Compactar o diretório de build em um único `.tar.gz` padroniza o artefato de staging e minimiza transferências de centenas de arquivos pequenos pela rede.
 - **Por que desempacotar no Kombinat e não mandar o tar direto ao Cloudflare Pages?** A API Direct Upload do Cloudflare Pages opera indexando hashes individuais de arquivos (`{ "/index.html": "<sha1_hash>" }`) e enviando formulários multipart individuais por hash inexistente. O Kombinat, portanto, precisa ter os arquivos descompactados para calcular esses hashes e fazer o upload direto.
 - **Resolução do Ticket #25:** Módulo `src/cd/staging.rs` implementado com download autenticado via `StagingPackageDownloader`, desempacotamento seguro via `unpack_site_tarball` e orquestração atômica em `dispatch_staged_site`. Validado em `tests/staging_spec.rs`.
+
+## 13. Adequação Normativa GOST v3.0, Purga do GOSTVER e Manifesto Delivery
+
+### 13.1 Confinamento Estrito em .gost/
+Na Metanorma GOST v3.0:
+1. O arquivo plano `GOSTVER` na raiz é formalmente purgado por ser um artefato legado da v1/v2. Toda a especificação e autoridade residem em `.gost/GOST.md`.
+2. As regras de conformidade são unificadas em `.gost/rules.toml` compiladas em cascata (Kollontai 2.1.0 + Lilya 2.1.0), avaliando 24 checks declarativos.
+3. O Kombinat declara suas metas de Continuous Deployment através do manifesto `.gost/delivery.toml` com presença ativa para distribuição na Banca R2.
+
+### 13.2 Árvore de Decisão Técnica (Natasha)
+- **Por que purgar GOSTVER no Kombinat agora?** Para alinhar a raiz ao padrão hermético moderno já adotado no CCCP e no Gossnab, evitando divergências na auditoria automatizada do ecossistema.
