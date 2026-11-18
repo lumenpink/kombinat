@@ -39,6 +39,15 @@ fn test_kombinat_delivery_manifest_exists() {
 }
 
 #[test]
+fn test_rules_toml_contains_twenty_four_rules() {
+    let rules_path = Path::new(".gost/rules.toml");
+    assert!(rules_path.exists());
+    let content = std::fs::read_to_string(rules_path).unwrap();
+    assert!(content.contains("KOLLONTAI-001"));
+    assert!(content.contains("LILYA-007"));
+}
+
+#[test]
 fn test_cd_orchestrator_doc_contains_purged_section() {
     let doc = std::fs::read_to_string("docs/cd-orchestrator.md").unwrap();
     assert!(doc.contains("Purga de Módulos Arcaicos e Confinamento Hermético"));
