@@ -14,16 +14,30 @@ fn test_cli_parsing_deploy() {
 }
 
 #[test]
-fn test_cli_parsing_dispatch() {
-    let cli =
-        Cli::try_parse_from(["kn", "dispatch", "cccp", "3.2.0", "--channel", "stable"]).unwrap();
+fn test_cli_parsing_delivery_remote_and_rejects_legacy_dispatch() {
+    assert!(
+        Cli::try_parse_from(["kn", "dispatch", "cccp", "3.2.0"]).is_err(),
+        "Subcomando legado 'dispatch' deve ter sido removido"
+    );
+
+    let cli = Cli::try_parse_from([
+        "kn",
+        "delivery",
+        "--app",
+        "cccp",
+        "--version",
+        "3.2.0",
+        "--channel",
+        "stable",
+    ])
+    .unwrap();
     match cli.command {
-        Some(Commands::Dispatch(args)) => {
-            assert_eq!(args.app, "cccp");
-            assert_eq!(args.version, "3.2.0");
-            assert_eq!(args.channel.as_deref(), Some("stable"));
+        Some(Commands::Delivery(args)) => {
+            assert_eq!(args.app.as_deref(), Some("cccp"));
+            assert_eq!(args.version.as_deref(), Some("3.2.0"));
+            assert_eq!(args.channel, "stable");
         }
-        _ => panic!("Esperado comando Dispatch"),
+        _ => panic!("Esperado comando Delivery"),
     }
 }
 

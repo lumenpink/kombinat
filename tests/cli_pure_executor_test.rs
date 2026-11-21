@@ -17,17 +17,31 @@ fn test_cli_rejects_daemon_and_serve_commands() {
 }
 
 #[test]
-fn test_cli_dispatch_and_deploy_parsing() {
-    let parsed = Cli::try_parse_from(["kn", "dispatch", "lauda", "1.4.0", "--channel", "stable"])
-        .expect("parse dispatch");
+fn test_cli_delivery_remote_parsing_and_dispatch_removed() {
+    assert!(
+        Cli::try_parse_from(["kn", "dispatch", "lauda", "1.4.0"]).is_err(),
+        "Subcomando legado 'dispatch' deve ser rejeitado"
+    );
+
+    let parsed = Cli::try_parse_from([
+        "kn",
+        "delivery",
+        "--app",
+        "lauda",
+        "--version",
+        "1.4.0",
+        "--channel",
+        "stable",
+    ])
+    .expect("parse delivery");
 
     match parsed.command {
-        Some(Commands::Dispatch(args)) => {
-            assert_eq!(args.app, "lauda");
-            assert_eq!(args.version, "1.4.0");
-            assert_eq!(args.channel.as_deref(), Some("stable"));
+        Some(Commands::Delivery(args)) => {
+            assert_eq!(args.app.as_deref(), Some("lauda"));
+            assert_eq!(args.version.as_deref(), Some("1.4.0"));
+            assert_eq!(args.channel, "stable");
         }
-        _ => panic!("Esperado subcomando Dispatch"),
+        _ => panic!("Esperado subcomando Delivery"),
     }
 }
 

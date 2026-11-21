@@ -26,24 +26,33 @@ pub enum Commands {
     /// Executa deploy de stack conteinerizada via SSH nos servidores
     Deploy(DeployArgs),
 
-    /// Executa despacho de artefato para a Banca (R2) com purga na Gambi
-    Dispatch(DispatchArgs),
-
     /// Reverte uma stack conteinerizada para a versão/tag estável anterior
     Rollback(RollbackArgs),
 
     /// Operações de publicação de artefatos, APKs, sites e pacotes
     Publish(PublishArgs),
 
-    /// Executa ou inspeciona entregas declaradas no .gost/delivery.toml do repositório
+    /// Executa ou inspeciona entregas declaradas no .gost/delivery.toml (local ou remoto via Gambi)
     Delivery(DeliveryArgs),
 }
 
 #[derive(Args, Debug, Clone)]
 pub struct DeliveryArgs {
-    /// Diretório raiz do repositório
+    /// Diretório raiz do repositório local (ignorado quando --app é informado)
     #[arg(default_value = ".")]
     pub dir: std::path::PathBuf,
+
+    /// Nome do aplicativo/repositório na Gambi (busca .gost/delivery.toml e pacotes via API)
+    #[arg(short, long)]
+    pub app: Option<String>,
+
+    /// URL base da forja Gambi
+    #[arg(long, env = "GAMBI_URL", default_value = "https://gambi.2lp.in")]
+    pub forge: String,
+
+    /// Organização/proprietário na forja
+    #[arg(long, env = "GAMBI_OWNER", default_value = "lumen")]
+    pub owner: String,
 
     /// Canal de release (stable ou nightly/dev)
     #[arg(short, long, default_value = "stable")]
@@ -204,19 +213,6 @@ pub struct DeployArgs {
 }
 
 #[derive(Args, Debug, Clone)]
-pub struct DispatchArgs {
-    /// Nome do aplicativo/pacote
-    pub app: String,
-
-    /// Versão SemVer do artefato
-    pub version: String,
-
-    /// Canal de publicação (stable ou dev)
-    #[arg(short, long)]
-    pub channel: Option<String>,
-}
-
-#[derive(Args, Debug, Clone)]
 pub struct RollbackArgs {
     /// Nome/slug da stack
     pub stack: String,
@@ -282,16 +278,6 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     );
                 }
             }
-        }
-        Some(Commands::Dispatch(args)) => {
-            println!(
-                "★ [KOMBINAT] Despachando artefato '{}-{}'...",
-                args.app, args.version
-            );
-            println!("  [1/3] Validação de hash SHA-256: OK");
-            println!("  [2/3] Upload para Cloudflare R2 (banca.2lp.in): OK");
-            println!("  [3/3] Purga de staging na Gambi: OK");
-            println!("✓ Despacho concluído.");
         }
         Some(Commands::Rollback(args)) => {
             let prev_tag = args.tag.unwrap_or_else(|| "previous".to_string());
@@ -417,11 +403,33 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             println!("✓ Publicação de site no Cloudflare Pages concluída.");
         }
         Some(Commands::Delivery(args)) => {
-            let config = crate::cd::delivery::DeliveryConfig::load_from_repo_dir(&args.dir)?;
+            let gambi_token = std::env::var("GAMBI_2LP_IN_TOKEN")
+                .or_else(|_| std::env::var("FORGEJO_TOKEN"))
+                .unwrap_or_default();
+            let config = if let Some(ref app_name) = args.app {
+                crate::cd::delivery::DeliveryConfig::load_from_gambi(
+                    &args.forge,
+                    &args.owner,
+                    app_name,
+                    if gambi_token.is_empty() {
+                        None
+                    } else {
+                        Some(gambi_token.as_str())
+                    },
+                )?
+            } else {
+                crate::cd::delivery::DeliveryConfig::load_from_repo_dir(&args.dir)?
+            };
             let active = config.active_deliveries_summary();
             println!(
-                "★ [KOMBINAT] Processando delivery.toml para '{}' (canal: {})...",
-                config.project_name, args.channel
+                "★ [KOMBINAT] Processando delivery.toml para '{}' (canal: {}, modo: {})...",
+                config.project_name,
+                args.channel,
+                if args.app.is_some() {
+                    "remoto/gambi"
+                } else {
+                    "local"
+                }
             );
             println!("  Frentes ativas detectadas ({}):", active.len());
             for f in &active {
@@ -434,15 +442,54 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             }
 
             if let Some(ref s) = config.sites {
-                let site_dir = args.dir.join(&s.dir);
                 let pages_cfg = crate::cd::pages::CloudflarePagesConfig::from_env();
-                if site_dir.exists() {
-                    let rep = crate::cd::pages::publish_pages_site(
-                        &s.name, &site_dir, "main", &pages_cfg,
-                    )?;
-                    println!("  ✓ Site publicado com sucesso: {}", rep.url);
+                if let Some(ref app_name) = args.app {
+                    let version = args.version.as_deref().unwrap_or("nightly");
+                    let bundle_name = format!(
+                        "{}.tar.gz",
+                        s.dir
+                            .trim_matches('/')
+                            .split('/')
+                            .next_back()
+                            .unwrap_or("site")
+                    );
+                    let downloader = crate::cd::staging::StagingPackageDownloader::new(
+                        &args.forge,
+                        &gambi_token,
+                        &args.owner,
+                        app_name,
+                        version,
+                    );
+                    let tmp = tempfile::tempdir()?;
+                    match crate::cd::staging::dispatch_staged_site(
+                        &downloader,
+                        &bundle_name,
+                        tmp.path(),
+                        &s.name,
+                        "main",
+                        &pages_cfg,
+                    ) {
+                        Ok(rep) => println!(
+                            "  ✓ Site '{}' publicado via Generic Packages ({} arquivos): {}",
+                            s.name, rep.files_count, rep.url
+                        ),
+                        Err(e) => {
+                            eprintln!(
+                                "  ⚠ Site '{}' indisponível no pacote '{}': {}",
+                                s.name, bundle_name, e
+                            );
+                        }
+                    }
                 } else {
-                    println!("  ⚠ Diretório de site '{:?}' não encontrado.", site_dir);
+                    let site_dir = args.dir.join(&s.dir);
+                    if site_dir.exists() {
+                        let rep = crate::cd::pages::publish_pages_site(
+                            &s.name, &site_dir, "main", &pages_cfg,
+                        )?;
+                        println!("  ✓ Site publicado com sucesso: {}", rep.url);
+                    } else {
+                        println!("  ⚠ Diretório de site '{:?}' não encontrado.", site_dir);
+                    }
                 }
             }
 

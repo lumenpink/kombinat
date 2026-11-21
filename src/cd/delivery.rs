@@ -208,6 +208,53 @@ impl DeliveryConfig {
         Self::from_toml(&content, dir_name)
     }
 
+    /// Busca `.gost/delivery.toml` (ou fallback `delivery.toml`) diretamente via API REST da Gambi,
+    /// sem exigir clone local nem mount de diretório de código-fonte.
+    pub fn load_from_gambi(
+        forge_url: &str,
+        owner: &str,
+        app: &str,
+        token: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let base = forge_url.trim_end_matches('/');
+        let candidates = [
+            format!(
+                "{}/api/v1/repos/{}/{}/raw/.gost/delivery.toml",
+                base, owner, app
+            ),
+            format!("{}/api/v1/repos/{}/{}/raw/delivery.toml", base, owner, app),
+        ];
+
+        let mut last_err = String::new();
+        for url in &candidates {
+            let mut req = ureq::get(url);
+            if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
+                req = req.header("Authorization", &format!("token {}", tok));
+            }
+            match req.call() {
+                Ok(mut resp) if resp.status().as_u16() == 200 => {
+                    let body = resp.body_mut().read_to_string()?;
+                    return Self::from_toml(&body, app);
+                }
+                Ok(resp) => {
+                    last_err = format!("HTTP {} em {}", resp.status(), url);
+                }
+                Err(e) => {
+                    last_err = format!("{} ({})", e, url);
+                }
+            }
+        }
+
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "Não foi possível obter .gost/delivery.toml de {}/{} na forja '{}': {}",
+                owner, app, base, last_err
+            ),
+        )
+        .into())
+    }
+
     /// Retorna um resumo legível das frentes ativas
     pub fn active_deliveries_summary(&self) -> Vec<String> {
         let mut list = Vec::new();
