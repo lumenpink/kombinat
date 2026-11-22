@@ -289,13 +289,7 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 &args.tag,
                 &args.previous_tag,
                 &config,
-                |url| {
-                    if config.simulated {
-                        true
-                    } else {
-                        crate::cd::ssh_deploy::check_http_health(url)
-                    }
-                },
+                |url| crate::cd::ssh_deploy::check_stack_health(&config, &args.stack, url),
             )?;
             match outcome {
                 crate::cd::ssh_deploy::DeployOutcome::Success => {
@@ -567,11 +561,7 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     &sv.previous_tag,
                     &ssh_cfg,
                     |_url| {
-                        if ssh_cfg.simulated {
-                            true
-                        } else {
-                            crate::cd::ssh_deploy::check_http_health(&sv.healthz)
-                        }
+                        crate::cd::ssh_deploy::check_stack_health(&ssh_cfg, &sv.stack, &sv.healthz)
                     },
                 )?;
                 match outcome {

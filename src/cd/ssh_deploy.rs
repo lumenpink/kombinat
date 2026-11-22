@@ -84,6 +84,36 @@ pub fn check_http_health(url: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Verifica saúde de uma stack recém-subida:
+/// - Aguarda breve warm-up (~3s) quando não está em modo simulado;
+/// - Se `url` apontar para `127.0.0.1` ou `localhost`, executa a probe no nó alvo via SSH
+///   (ou verifica se o container está `running` via `docker compose ps`), evitando bater no
+///   loopback do próprio container `gossnabd`.
+pub fn check_stack_health(config: &SshDeployConfig, stack: &str, url: &str) -> bool {
+    if config.simulated {
+        return true;
+    }
+    std::thread::sleep(std::time::Duration::from_secs(3));
+
+    if url.contains("127.0.0.1") || url.contains("localhost") {
+        let remote_probe = format!(
+            "curl -fsS --max-time 5 '{}' >/dev/null 2>&1 || docker compose -f ~/stacks/{}/compose.yaml ps --status running --quiet | grep -q .",
+            url, stack
+        );
+        return execute_ssh_command(config, &remote_probe).is_ok();
+    }
+
+    if check_http_health(url) {
+        return true;
+    }
+    // Fallback: verificar se container está running no compose do nó alvo
+    let ps_probe = format!(
+        "docker compose -f ~/stacks/{}/compose.yaml ps --status running --quiet | grep -q .",
+        stack
+    );
+    execute_ssh_command(config, &ps_probe).is_ok()
+}
+
 pub fn build_rollback_command(slug: &str, previous_tag: &str) -> String {
     format!(
         "IMAGE_TAG={} docker compose -f ~/stacks/{}/compose.yaml up -d",

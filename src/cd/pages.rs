@@ -122,6 +122,191 @@ pub fn publish_pages_site(
         .into());
     }
 
+    // Direct Upload via Cloudflare Workers Static Assets (padrão atual da Cloudflare).
+    // Fallback automático para Cloudflare Pages caso o projeto ainda não tenha sido migrado.
+    match publish_workers_static_assets(project_name, dir_path, &assets, config) {
+        Ok(url) => Ok(PagesDeploymentReport {
+            project_name: project_name.to_string(),
+            files_count,
+            total_bytes,
+            url,
+        }),
+        Err(workers_err) => {
+            if let Ok(url) =
+                publish_legacy_pages_direct_upload(project_name, dir_path, _branch, &assets, config)
+            {
+                Ok(PagesDeploymentReport {
+                    project_name: project_name.to_string(),
+                    files_count,
+                    total_bytes,
+                    url,
+                })
+            } else {
+                Err(workers_err)
+            }
+        }
+    }
+}
+
+/// Publica site estático via Cloudflare Workers Static Assets API (upload-session -> upload buckets -> PUT script).
+fn publish_workers_static_assets(
+    script_name: &str,
+    dir_path: &Path,
+    assets: &[SiteAsset],
+    config: &CloudflarePagesConfig,
+) -> Result<String, Box<dyn std::error::Error>> {
+    use std::collections::HashMap;
+
+    let mut manifest = serde_json::Map::new();
+    let mut hash_to_asset: HashMap<String, (&SiteAsset, String)> = HashMap::new();
+
+    for asset in assets {
+        let full_path = dir_path.join(&asset.relative_path);
+        let ext = full_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let hash32 = asset.sha256[..32].to_string();
+        let rel_key = format!("/{}", asset.relative_path.trim_start_matches('/'));
+        manifest.insert(
+            rel_key,
+            serde_json::json!({
+                "hash": hash32,
+                "size": asset.size_bytes
+            }),
+        );
+        hash_to_asset.insert(hash32, (asset, ext));
+    }
+
+    let session_url = format!(
+        "https://api.cloudflare.com/client/v4/accounts/{}/workers/scripts/{}/assets-upload-session",
+        config.account_id, script_name
+    );
+    let mut sess_resp = ureq::post(&session_url)
+        .header("Authorization", &format!("Bearer {}", config.api_token))
+        .header("Content-Type", "application/json")
+        .send_json(serde_json::json!({ "manifest": manifest }))
+        .map_err(|e| {
+            io::Error::other(format!(
+                "Falha ao abrir assets-upload-session Workers para '{}': {}",
+                script_name, e
+            ))
+        })?;
+    let sess_json: serde_json::Value = sess_resp.body_mut().read_json()?;
+    let mut completion_jwt = sess_json["result"]["jwt"]
+        .as_str()
+        .ok_or_else(|| io::Error::other(format!("assets-upload-session sem jwt: {}", sess_json)))?
+        .to_string();
+
+    if let Some(buckets) = sess_json["result"]["buckets"].as_array() {
+        let upload_jwt = completion_jwt.clone();
+        let upload_url = format!(
+            "https://api.cloudflare.com/client/v4/accounts/{}/workers/assets/upload?base64=true",
+            config.account_id
+        );
+        for bucket in buckets {
+            let Some(hashes) = bucket.as_array() else {
+                continue;
+            };
+            if hashes.is_empty() {
+                continue;
+            }
+            let boundary = format!("----KombinatAssets{}", uuid::Uuid::new_v4().simple());
+            let mut body = Vec::new();
+            for h_val in hashes {
+                let Some(h_str) = h_val.as_str() else {
+                    continue;
+                };
+                if let Some((asset, ext)) = hash_to_asset.get(h_str) {
+                    let raw = fs::read(dir_path.join(&asset.relative_path))?;
+                    let b64 = base64_encode(&raw);
+                    let ct = infer_pages_content_type(ext);
+                    body.extend_from_slice(
+                        format!(
+                            "--{b}\r\nContent-Disposition: form-data; name=\"{h}\"; filename=\"{h}\"\r\nContent-Type: {ct}\r\n\r\n{val}\r\n",
+                            b = boundary,
+                            h = h_str,
+                            ct = ct,
+                            val = b64
+                        )
+                        .as_bytes(),
+                    );
+                }
+            }
+            body.extend_from_slice(format!("--{}--\r\n", boundary).as_bytes());
+
+            let mut up_resp = ureq::post(&upload_url)
+                .header("Authorization", &format!("Bearer {}", upload_jwt))
+                .header(
+                    "Content-Type",
+                    &format!("multipart/form-data; boundary={}", boundary),
+                )
+                .send(&body)
+                .map_err(|e| {
+                    io::Error::other(format!(
+                        "Falha ao enviar bucket Workers Assets para '{}': {}",
+                        script_name, e
+                    ))
+                })?;
+            let up_json: serde_json::Value = up_resp.body_mut().read_json()?;
+            if let Some(new_jwt) = up_json["result"]["jwt"].as_str()
+                && !new_jwt.is_empty()
+            {
+                completion_jwt = new_jwt.to_string();
+            }
+        }
+    }
+
+    let deploy_url = format!(
+        "https://api.cloudflare.com/client/v4/accounts/{}/workers/scripts/{}",
+        config.account_id, script_name
+    );
+    let metadata = serde_json::json!({
+        "compatibility_date": "2024-09-23",
+        "assets": {
+            "jwt": completion_jwt
+        }
+    });
+    let boundary = format!("----KombinatWorkerDeploy{}", uuid::Uuid::new_v4().simple());
+    let body = format!(
+        "--{b}\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n{m}\r\n--{b}--\r\n",
+        b = boundary,
+        m = serde_json::to_string(&metadata)?
+    );
+
+    let resp = ureq::put(&deploy_url)
+        .header("Authorization", &format!("Bearer {}", config.api_token))
+        .header(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={}", boundary),
+        )
+        .send(body.as_bytes())
+        .map_err(|e| {
+            io::Error::other(format!(
+                "Falha ao publicar Worker Static Assets '{}': {}",
+                script_name, e
+            ))
+        })?;
+    if resp.status().as_u16() >= 300 {
+        return Err(io::Error::other(format!(
+            "Cloudflare Workers PUT '{}' retornou HTTP {}",
+            script_name,
+            resp.status()
+        ))
+        .into());
+    }
+
+    Ok(format!("https://{}.workers.dev", script_name))
+}
+
+fn publish_legacy_pages_direct_upload(
+    project_name: &str,
+    dir_path: &Path,
+    _branch: &str,
+    assets: &[SiteAsset],
+    config: &CloudflarePagesConfig,
+) -> Result<String, Box<dyn std::error::Error>> {
     // 1. Obter JWT de Direct Upload para o projeto Cloudflare Pages
     let token_url = format!(
         "https://api.cloudflare.com/client/v4/accounts/{}/pages/projects/{}/upload-token",
@@ -168,7 +353,7 @@ pub fn publish_pages_site(
             Ok(())
         };
 
-    for asset in &assets {
+    for asset in assets {
         let full_path = dir_path.join(&asset.relative_path);
         let raw = fs::read(&full_path)?;
         let ext = full_path
@@ -238,12 +423,7 @@ pub fn publish_pages_site(
         .map(|s| s.to_string())
         .unwrap_or_else(|| format!("https://{}.pages.dev", project_name));
 
-    Ok(PagesDeploymentReport {
-        project_name: project_name.to_string(),
-        files_count,
-        total_bytes,
-        url,
-    })
+    Ok(url)
 }
 
 fn infer_pages_content_type(ext: &str) -> &'static str {
