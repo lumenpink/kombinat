@@ -97,3 +97,35 @@ fn test_mutation_tagged_commands_contain_tag() {
     assert!(cmds[0].starts_with("IMAGE_TAG=v3.1.0 docker compose"));
     assert!(cmds[1].starts_with("IMAGE_TAG=v3.1.0 docker compose"));
 }
+
+#[test]
+fn test_gossnab_self_deploy_uses_detached_nohup_and_skips_sync_probe() {
+    use kombinat::cd::ssh_deploy::{
+        DeployOutcome, SshDeployConfig, build_tagged_stack_deploy_commands, execute_stack_deploy,
+        is_self_hosted_stack,
+    };
+    use std::path::PathBuf;
+
+    assert!(is_self_hosted_stack("gossnab"));
+    assert!(!is_self_hosted_stack("lacraia"));
+
+    let cmds = build_tagged_stack_deploy_commands("gossnab", "latest");
+    assert_eq!(cmds.len(), 2);
+    assert!(cmds[0].contains("docker compose -f ~/stacks/gossnab/compose.yaml pull"));
+    assert!(cmds[1].starts_with("nohup sh -c 'sleep 1 && IMAGE_TAG=latest docker compose -f ~/stacks/gossnab/compose.yaml up -d"));
+    assert!(cmds[1].ends_with("&"));
+
+    let config = SshDeployConfig {
+        host: "obizero".to_string(),
+        user: "lumen".to_string(),
+        key_path: PathBuf::from("/etc/gossnab/keys/id_deploy"),
+        timeout_secs: 15,
+        simulated: true,
+    };
+    // Mesmo que a closure de health_check retornasse false, auto-deploy desacoplado não deve disparar rollback síncrono
+    let outcome = execute_stack_deploy("gossnab", "latest", "previous", &config, |_| {
+        panic!("health probe síncrona não deve rodar no auto-deploy desacoplado do gossnab")
+    })
+    .expect("auto-deploy do gossnab deve concluir com sucesso");
+    assert_eq!(outcome, DeployOutcome::Success);
+}

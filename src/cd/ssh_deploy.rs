@@ -56,7 +56,27 @@ pub fn build_stack_deploy_commands(slug: &str) -> Vec<String> {
     ]
 }
 
+/// Retorna `true` para stacks que hospedam o próprio executor (`gossnab`),
+/// exigindo `up -d` desacoplado via `nohup` para que a recriação do container
+/// não derrube a sessão SSH antes do `start`.
+pub fn is_self_hosted_stack(slug: &str) -> bool {
+    slug.trim().eq_ignore_ascii_case("gossnab")
+}
+
 pub fn build_tagged_stack_deploy_commands(slug: &str, tag: &str) -> Vec<String> {
+    if is_self_hosted_stack(slug) {
+        return vec![
+            format!(
+                "IMAGE_TAG={} docker compose -f ~/stacks/{}/compose.yaml pull",
+                tag, slug
+            ),
+            format!(
+                "nohup sh -c 'sleep 1 && IMAGE_TAG={} docker compose -f ~/stacks/{}/compose.yaml up -d && docker image prune -f' >/dev/null 2>&1 </dev/null &",
+                tag, slug
+            ),
+        ];
+    }
+
     vec![
         format!(
             "IMAGE_TAG={} docker compose -f ~/stacks/{}/compose.yaml pull",
@@ -160,6 +180,10 @@ where
     let commands = build_tagged_stack_deploy_commands(stack, tag);
     for cmd in commands {
         execute_ssh_command(config, &cmd)?;
+    }
+
+    if is_self_hosted_stack(stack) {
+        return Ok(DeployOutcome::Success);
     }
 
     let probe_url = format!("http://{}:8080/healthz", config.host);
