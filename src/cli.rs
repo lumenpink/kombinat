@@ -34,6 +34,36 @@ pub enum Commands {
 
     /// Executa ou inspeciona entregas declaradas no .gost/delivery.toml (local ou remoto via Gambi)
     Delivery(DeliveryArgs),
+
+    /// Propaga bumps em cascata de versões taggeadas (Cargo, GOST/perfis com assemble e gost-ci)
+    Cascade(CascadeArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct CascadeArgs {
+    /// Tipo de cascata: cargo, gost ou ci-image
+    #[arg(short, long)]
+    pub kind: String,
+
+    /// Nome do pacote/repositório fonte (ex: urupema, gost, gost-profile-kollontai, cccp)
+    #[arg(short, long)]
+    pub package: String,
+
+    /// Versão taggeada estável (versões -dev/nightly são ignoradas)
+    #[arg(short, long)]
+    pub version: String,
+
+    /// URL base da forja Gambi
+    #[arg(long, env = "GAMBI_URL", default_value = "https://gambi.2lp.in")]
+    pub forge: String,
+
+    /// Organização/proprietário na forja
+    #[arg(long, env = "GAMBI_OWNER", default_value = "lumen")]
+    pub owner: String,
+
+    /// Apenas simula e lista repositórios impactados sem commitar/dar push
+    #[arg(long, default_value_t = false)]
+    pub dry_run: bool,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -523,6 +553,21 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             }
 
             println!("✓ Orquestração de entrega concluída.");
+        }
+        Some(Commands::Cascade(args)) => {
+            let gambi_token = std::env::var("GAMBI_2LP_IN_TOKEN")
+                .or_else(|_| std::env::var("FORGEJO_TOKEN"))
+                .unwrap_or_default();
+            let kind = crate::cd::cascade::CascadeKind::parse(&args.kind)?;
+            crate::cd::cascade::execute_cascade(
+                kind,
+                &args.package,
+                &args.version,
+                &args.forge,
+                &args.owner,
+                &gambi_token,
+                args.dry_run,
+            )?;
         }
         None => {
             use clap::CommandFactory;
