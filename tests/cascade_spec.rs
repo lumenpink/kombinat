@@ -33,13 +33,13 @@ serde = "1.0"
     assert!(updated.contains(r#"urupema = { version = "0.1.3", registry = "gambi" }"#));
     assert!(updated.contains(r#"joaju-table = { version = "=0.2.0", registry = "gambi" }"#));
 
-    // Preserva pinagem '='
-    let pinned = update_cargo_toml_dependency(&updated, "joaju-table", "0.2.1")
-        .expect("deve atualizar joaju-table preservando =");
-    assert!(pinned.contains(r#"joaju-table = { version = "=0.2.1", registry = "gambi" }"#));
+    // Preserva pinagem '=' inclusive em versões -dev (removendo build metadata +...)
+    let pinned = update_cargo_toml_dependency(&updated, "joaju-table", "0.2.1-dev.57+20261121.abc")
+        .expect("deve atualizar joaju-table preservando = em versao dev");
+    assert!(pinned.contains(r#"joaju-table = { version = "=0.2.1-dev.57", registry = "gambi" }"#));
 
     // Anti-loop: se já está na mesma versão, retorna None
-    assert!(update_cargo_toml_dependency(&pinned, "joaju-table", "0.2.1").is_none());
+    assert!(update_cargo_toml_dependency(&pinned, "joaju-table", "0.2.1-dev.57").is_none());
 }
 
 #[test]

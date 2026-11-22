@@ -49,9 +49,15 @@ pub fn normalize_tag_version(version: &str) -> String {
 }
 
 /// Atualiza a versão de uma dependência `registry = "gambi"` em um `Cargo.toml`.
-/// Preserva o prefixo de pinagem (`=`) quando já presente. Retorna `None` se não houver mudança.
+/// Preserva o prefixo de pinagem (`=`) quando já presente e remove build metadata (`+...`)
+/// que não é usado em requisitos SemVer do Cargo. Retorna `None` se não houver mudança.
 pub fn update_cargo_toml_dependency(content: &str, pkg: &str, new_version: &str) -> Option<String> {
-    let clean_ver = normalize_tag_version(new_version);
+    let normalized = normalize_tag_version(new_version);
+    let clean_ver = normalized
+        .split('+')
+        .next()
+        .unwrap_or(&normalized)
+        .to_string();
     let mut changed = false;
     let mut out_lines = Vec::new();
 
@@ -408,9 +414,9 @@ pub fn execute_cascade(
     token: &str,
     dry_run: bool,
 ) -> Result<usize, String> {
-    if !is_tagged_stable_version(version) {
+    if kind == CascadeKind::Gost && !is_tagged_stable_version(version) {
         println!(
-            "★ [CASCADE] Ignorando '{}' @ '{}' — apenas versões taggeadas (estáveis) disparam bump.",
+            "★ [CASCADE] Ignorando norma/perfil '{}' @ '{}' — apenas versões taggeadas (estáveis) disparam bump GOST.",
             package, version
         );
         return Ok(0);
