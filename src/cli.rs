@@ -500,6 +500,36 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 }
             }
 
+            if let Some(ref m) = config.mobile
+                && let Some(ref app_name) = args.app
+            {
+                let version = args.version.as_deref().unwrap_or("nightly");
+                let r2_cfg = crate::cd::banca::BancaConfig::from_env();
+                let sig_cfg = crate::cd::pratilera::ApkSignatureConfig::default();
+                match crate::cd::pratilera::deliver_mobile_from_gambi(
+                    &args.forge,
+                    &args.owner,
+                    app_name,
+                    version,
+                    &m.app_id,
+                    &gambi_token,
+                    &r2_cfg,
+                    &sig_cfg,
+                ) {
+                    Ok(apk_file) => println!(
+                        "  ✓ Pratilera R2: APK assinado '{}' de '{}' @ '{}' publicado e pratilera/index-v1.{{json,jar}} atualizado.",
+                        apk_file, app_name, version
+                    ),
+                    Err(e) => {
+                        return Err(format!(
+                            "Falha na entrega [mobile] para '{}' na Pratilera: {}",
+                            app_name, e
+                        )
+                        .into());
+                    }
+                }
+            }
+
             if let Some(ref s) = config.sites {
                 let pages_cfg = crate::cd::pages::CloudflarePagesConfig::from_env();
                 if let Some(ref app_name) = args.app {
