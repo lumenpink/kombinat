@@ -1,7 +1,7 @@
 use clap::Parser;
 use kombinat::cd::cascade::{
-    extract_workspace_members, is_tagged_stable_version, update_cargo_toml_dependency,
-    update_gostver_for_release,
+    extract_active_run_ids, extract_workspace_members, is_tagged_stable_version,
+    trigger_gost_ci_rebuild, update_cargo_toml_dependency, update_gostver_for_release,
 };
 use kombinat::cli::{Cli, Commands};
 
@@ -93,4 +93,70 @@ fn test_cli_parsing_cascade_command() {
         }
         _ => panic!("Esperado comando Cascade"),
     }
+}
+
+#[test]
+fn test_extract_active_run_ids_filters_running_and_waiting() {
+    let payload = serde_json::json!({
+        "workflow_runs": [
+            { "id": 2404, "status": "waiting" },
+            { "id": 2403, "status": "running" },
+            { "id": 2402, "status": "success" },
+            { "id": 2401, "status": "cancelled" },
+            { "id": 2400, "status": "failure" }
+        ]
+    });
+    let ids = extract_active_run_ids(&payload);
+    assert_eq!(ids, vec![2404, 2403]);
+}
+
+#[test]
+fn test_trigger_gost_ci_cancels_active_runs_before_dispatch() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    let reqs_clone = Arc::clone(&requests);
+
+    let handle = thread::spawn(move || {
+        for _ in 0..4 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req_text = String::from_utf8_lossy(&buf[..n]).to_string();
+            let first_line = req_text.lines().next().unwrap_or("").to_string();
+            reqs_clone.lock().unwrap().push(first_line.clone());
+
+            if first_line.starts_with("GET ") {
+                let body = r#"{"workflow_runs":[{"id":2404,"status":"waiting"},{"id":2403,"status":"running"},{"id":2402,"status":"success"}]}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            } else {
+                let resp =
+                    "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        }
+    });
+
+    let base_url = format!("http://{}", addr);
+    trigger_gost_ci_rebuild(&base_url, "lumen", "tok", false).expect("rebuild deve concluir");
+    handle.join().unwrap();
+
+    let recorded = requests.lock().unwrap();
+    assert_eq!(recorded.len(), 4);
+    assert!(recorded[0].starts_with("GET /api/v1/repos/lumen/gost-ci/actions/runs?limit=5"));
+    assert!(recorded[1].starts_with("POST /api/v1/repos/lumen/gost-ci/actions/runs/2404/cancel"));
+    assert!(recorded[2].starts_with("POST /api/v1/repos/lumen/gost-ci/actions/runs/2403/cancel"));
+    assert!(recorded[3].starts_with(
+        "POST /api/v1/repos/lumen/gost-ci/actions/workflows/build-images.yml/dispatches"
+    ));
 }

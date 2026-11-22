@@ -376,6 +376,109 @@ where
     Ok(true)
 }
 
+/// Extrai os IDs de runs em estado ativo (`running`, `waiting`, `queued`) do JSON da API de Actions.
+pub fn extract_active_run_ids(payload: &serde_json::Value) -> Vec<u64> {
+    payload
+        .get("workflow_runs")
+        .and_then(|v| v.as_array())
+        .map(|runs| {
+            runs.iter()
+                .filter_map(|run| {
+                    let status = run
+                        .get("status")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if matches!(status.as_str(), "running" | "waiting" | "queued") {
+                        run.get("id").and_then(|id| id.as_u64())
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Cancela runs ativas (`running`/`waiting`) de um repositório antes de disparar nova execução.
+/// Contorna a limitação do Forgejo Actions onde `concurrency.cancel-in-progress` não derruba
+/// runs disparadas por `workflow_dispatch`. Falhas individuais registram aviso sem bloquear.
+pub fn cancel_active_workflow_runs(forge_url: &str, owner: &str, repo: &str, token: &str) -> usize {
+    let base = forge_url.trim_end_matches('/');
+    let list_url = format!(
+        "{}/api/v1/repos/{}/{}/actions/runs?limit=5",
+        base, owner, repo
+    );
+    let mut req = ureq::get(&list_url);
+    if !token.is_empty() {
+        req = req.header("Authorization", &format!("token {}", token));
+    }
+    let payload: serde_json::Value = match req.call() {
+        Ok(mut resp) if resp.status().as_u16() == 200 => match resp.body_mut().read_json() {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!(
+                    "  ⚠ Aviso: JSON inválido ao listar runs ativas de '{}/{}': {}",
+                    owner, repo, e
+                );
+                return 0;
+            }
+        },
+        Ok(resp) => {
+            eprintln!(
+                "  ⚠ Aviso: listagem de runs ativas de '{}/{}' retornou HTTP {}",
+                owner,
+                repo,
+                resp.status()
+            );
+            return 0;
+        }
+        Err(e) => {
+            eprintln!(
+                "  ⚠ Aviso: falha ao consultar runs ativas de '{}/{}': {}",
+                owner, repo, e
+            );
+            return 0;
+        }
+    };
+
+    let active_ids = extract_active_run_ids(&payload);
+    let mut cancelled = 0usize;
+    for run_id in active_ids {
+        let cancel_url = format!(
+            "{}/api/v1/repos/{}/{}/actions/runs/{}/cancel",
+            base, owner, repo, run_id
+        );
+        let mut cancel_req = ureq::post(&cancel_url);
+        if !token.is_empty() {
+            cancel_req = cancel_req.header("Authorization", &format!("token {}", token));
+        }
+        match cancel_req.send_empty() {
+            Ok(resp) if matches!(resp.status().as_u16(), 200 | 202 | 204) => {
+                println!(
+                    "  ✓ Run ativa #{} de '{}/{}' cancelada antes do novo disparo.",
+                    run_id, owner, repo
+                );
+                cancelled += 1;
+            }
+            Ok(resp) => {
+                eprintln!(
+                    "  ⚠ Aviso: cancelamento da run #{} retornou HTTP {} (prosseguindo).",
+                    run_id,
+                    resp.status()
+                );
+            }
+            Err(e) => {
+                eprintln!(
+                    "  ⚠ Aviso: falha ao cancelar run #{} de '{}/{}': {} (prosseguindo).",
+                    run_id, owner, repo, e
+                );
+            }
+        }
+    }
+    cancelled
+}
+
 pub fn trigger_gost_ci_rebuild(
     forge_url: &str,
     owner: &str,
@@ -388,9 +491,13 @@ pub fn trigger_gost_ci_rebuild(
         owner
     );
     if dry_run {
-        println!("  [DRY-RUN] POST {} {{\"ref\":\"main\"}}", url);
+        println!(
+            "  [DRY-RUN] Cancelaria runs ativas em {}/gost-ci e enviaria POST {} {{\"ref\":\"main\"}}",
+            owner, url
+        );
         return Ok(());
     }
+    let _ = cancel_active_workflow_runs(forge_url, owner, "gost-ci", token);
     let resp = ureq::post(&url)
         .header("Authorization", &format!("token {}", token))
         .header("Content-Type", "application/json")
