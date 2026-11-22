@@ -550,25 +550,19 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                         version,
                     );
                     let tmp = tempfile::tempdir()?;
-                    match crate::cd::staging::dispatch_staged_site(
+                    let rep = crate::cd::staging::dispatch_staged_site(
                         &downloader,
                         &bundle_name,
                         tmp.path(),
                         &s.name,
                         "main",
                         &pages_cfg,
-                    ) {
-                        Ok(rep) => println!(
-                            "  ✓ Site '{}' publicado via Generic Packages ({} arquivos): {}",
-                            s.name, rep.files_count, rep.url
-                        ),
-                        Err(e) => {
-                            eprintln!(
-                                "  ⚠ Site '{}' indisponível no pacote '{}': {}",
-                                s.name, bundle_name, e
-                            );
-                        }
-                    }
+                    )
+                    .map_err(|e| format!("Site '{}' indisponível no pacote '{}': {}", s.name, bundle_name, e))?;
+                    println!(
+                        "  ✓ Site '{}' publicado via Generic Packages ({} arquivos): {}",
+                        s.name, rep.files_count, rep.url
+                    );
                 } else {
                     let site_dir = args.dir.join(&s.dir);
                     if site_dir.exists() {
