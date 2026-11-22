@@ -471,6 +471,41 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 return Ok(ExitCode::SUCCESS);
             }
 
+            if let Some(ref b) = config.binaries
+                && let Some(ref app_name) = args.app
+            {
+                let version = args.version.as_deref().unwrap_or("nightly");
+                let r2_cfg = crate::cd::banca::BancaConfig::from_env();
+                let max_allowed = if args.channel == "stable" {
+                    b.max_stable
+                } else {
+                    b.max_nightly
+                };
+                match crate::cd::banca::deliver_binaries_from_gambi(
+                    &args.forge,
+                    &args.owner,
+                    app_name,
+                    version,
+                    &args.channel,
+                    b.purge_gambi,
+                    max_allowed,
+                    &gambi_token,
+                    &r2_cfg,
+                ) {
+                    Ok(count) => println!(
+                        "  ✓ Banca R2: {} binário(s) de '{}' @ '{}' publicados e downloads/catalog.json atualizado.",
+                        count, app_name, version
+                    ),
+                    Err(e) => {
+                        return Err(format!(
+                            "Falha na entrega [binaries] para '{}' no R2: {}",
+                            app_name, e
+                        )
+                        .into());
+                    }
+                }
+            }
+
             if let Some(ref s) = config.sites {
                 let pages_cfg = crate::cd::pages::CloudflarePagesConfig::from_env();
                 if let Some(ref app_name) = args.app {

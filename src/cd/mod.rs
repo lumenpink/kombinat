@@ -5,6 +5,7 @@ pub mod delivery;
 pub mod dispatch;
 pub mod pages;
 pub mod pratilera;
+pub mod r2;
 pub mod ssh_deploy;
 pub mod staging;
 

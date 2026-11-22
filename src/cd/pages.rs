@@ -122,12 +122,171 @@ pub fn publish_pages_site(
         .into());
     }
 
-    // Direct Upload real via API REST do Cloudflare Pages
-    let url = format!("https://{}.pages.dev", project_name);
+    // 1. Obter JWT de Direct Upload para o projeto Cloudflare Pages
+    let token_url = format!(
+        "https://api.cloudflare.com/client/v4/accounts/{}/pages/projects/{}/upload-token",
+        config.account_id, project_name
+    );
+    let mut tok_resp = ureq::get(&token_url)
+        .header("Authorization", &format!("Bearer {}", config.api_token))
+        .call()
+        .map_err(|e| {
+            io::Error::other(format!(
+                "Falha ao obter upload-token do Cloudflare Pages para '{}': {}",
+                project_name, e
+            ))
+        })?;
+    let tok_json: serde_json::Value = tok_resp.body_mut().read_json()?;
+    let jwt = tok_json["result"]["jwt"]
+        .as_str()
+        .ok_or_else(|| io::Error::other(format!("upload-token sem campo jwt: {}", tok_json)))?
+        .to_string();
+
+    // 2. Preparar hashes de 32 hex chars e enviar lotes de assets para /pages/assets/upload
+    let mut manifest = serde_json::Map::new();
+    let mut batch: Vec<serde_json::Value> = Vec::new();
+    let mut batch_bytes = 0usize;
+
+    let flush_batch =
+        |items: &mut Vec<serde_json::Value>| -> Result<(), Box<dyn std::error::Error>> {
+            if items.is_empty() {
+                return Ok(());
+            }
+            let resp = ureq::post("https://api.cloudflare.com/client/v4/pages/assets/upload")
+                .header("Authorization", &format!("Bearer {}", jwt))
+                .header("Content-Type", "application/json")
+                .send_json(&*items)
+                .map_err(|e| io::Error::other(format!("Falha no upload de assets Pages: {}", e)))?;
+            if resp.status().as_u16() >= 300 {
+                return Err(io::Error::other(format!(
+                    "Cloudflare Pages /pages/assets/upload retornou HTTP {}",
+                    resp.status()
+                ))
+                .into());
+            }
+            items.clear();
+            Ok(())
+        };
+
+    for asset in &assets {
+        let full_path = dir_path.join(&asset.relative_path);
+        let raw = fs::read(&full_path)?;
+        let ext = full_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let b64 = base64_encode(&raw);
+        let mut h = Sha256::new();
+        h.update(b64.as_bytes());
+        h.update(ext.as_bytes());
+        let key = format!("{:x}", h.finalize())[..32].to_string();
+
+        let rel_key = format!("/{}", asset.relative_path.trim_start_matches('/'));
+        manifest.insert(rel_key, serde_json::Value::String(key.clone()));
+
+        let content_type = infer_pages_content_type(&ext);
+        let item_size = b64.len();
+        if !batch.is_empty() && (batch.len() >= 25 || batch_bytes + item_size > 15 * 1024 * 1024) {
+            flush_batch(&mut batch)?;
+            batch_bytes = 0;
+        }
+        batch.push(serde_json::json!({
+            "key": key,
+            "value": b64,
+            "metadata": { "contentType": content_type },
+            "base64": true
+        }));
+        batch_bytes += item_size;
+    }
+    flush_batch(&mut batch)?;
+
+    // 3. Criar o deployment via multipart/form-data com o manifest JSON
+    let manifest_str = serde_json::to_string(&manifest)?;
+    let boundary = format!("----KombinatPagesBoundary{}", uuid::Uuid::new_v4().simple());
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"manifest\"\r\n\r\n{m}\r\n--{b}\r\nContent-Disposition: form-data; name=\"branch\"\r\n\r\n{br}\r\n--{b}--\r\n",
+            b = boundary,
+            m = manifest_str,
+            br = if _branch.trim().is_empty() { "main" } else { _branch }
+        )
+        .as_bytes(),
+    );
+
+    let deploy_url = format!(
+        "https://api.cloudflare.com/client/v4/accounts/{}/pages/projects/{}/deployments",
+        config.account_id, project_name
+    );
+    let mut deploy_resp = ureq::post(&deploy_url)
+        .header("Authorization", &format!("Bearer {}", config.api_token))
+        .header(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={}", boundary),
+        )
+        .send(&body)
+        .map_err(|e| {
+            io::Error::other(format!(
+                "Falha ao criar deployment Cloudflare Pages para '{}': {}",
+                project_name, e
+            ))
+        })?;
+    let deploy_json: serde_json::Value = deploy_resp.body_mut().read_json()?;
+    let url = deploy_json["result"]["url"]
+        .as_str()
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("https://{}.pages.dev", project_name));
+
     Ok(PagesDeploymentReport {
         project_name: project_name.to_string(),
         files_count,
         total_bytes,
         url,
     })
+}
+
+fn infer_pages_content_type(ext: &str) -> &'static str {
+    match ext {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "wasm" => "application/wasm",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "xml" => "application/xml",
+        "woff2" => "font/woff2",
+        "jar" => "application/java-archive",
+        "apk" => "application/vnd.android.package-archive",
+        _ => "application/octet-stream",
+    }
+}
+
+pub fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
