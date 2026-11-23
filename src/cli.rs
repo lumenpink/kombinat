@@ -558,7 +558,12 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                         "main",
                         &pages_cfg,
                     )
-                    .map_err(|e| format!("Site '{}' indisponível no pacote '{}': {}", s.name, bundle_name, e))?;
+                    .map_err(|e| {
+                        format!(
+                            "Site '{}' indisponível no pacote '{}': {}",
+                            s.name, bundle_name, e
+                        )
+                    })?;
                     println!(
                         "  ✓ Site '{}' publicado via Generic Packages ({} arquivos): {}",
                         s.name, rep.files_count, rep.url
