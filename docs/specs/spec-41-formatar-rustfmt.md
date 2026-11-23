@@ -20,5 +20,5 @@ A esteira de CI do Kombinat falhou no Quality Gate (`cargo fmt --check`) devido 
 - **Por que corrigir a formatação?** O gate de CI do Kombinat aplica `--strict` em formatação (`cargo fmt --check`). Manter a formatação padronizada previne rejeições de build no Forgejo runner.
 
 ## 5. Resultados e Validação
-- cargo fmt: Pendente execução do Quality Gate.
-- cccp check: Pendente execução do Quality Gate.
+- cargo fmt: Passou com 100% de conformidade (`cargo fmt --check`).
+- cccp check: 24/24 PASS (100% de conformidade com Lilya 2.2.0).
