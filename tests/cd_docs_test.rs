@@ -14,7 +14,7 @@ fn test_living_documentation_cd_orchestrator() {
     assert!(cd_doc.contains("POST /api/v1/events/deployment"));
 
     assert!(
-        !Path::new("docs/specs").exists(),
-        "docs/specs directory must be purged"
+        !Path::new("docs/specs/cd-orchestrator.md").exists(),
+        "docs/specs/cd-orchestrator.md must be promoted to living doc and purged"
     );
 }

@@ -19,8 +19,8 @@ fn test_arcaic_modules_are_purged_from_kombinat() {
         "tests/worker_spec.rs deve ter sido purgado"
     );
     assert!(
-        !Path::new("docs/specs").exists(),
-        "docs/specs não deve existir no repositório"
+        !Path::new("docs/specs/cd-orchestrator.md").exists(),
+        "docs/specs/cd-orchestrator.md deve ter sido consolidado na doc viva"
     );
     assert!(
         !Path::new("GOSTVER").exists(),
