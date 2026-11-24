@@ -49,8 +49,9 @@ jobs:
           cargo zigbuild --release --target x86_64-unknown-linux-musl --bin kn || \
             cargo build --release --target x86_64-unknown-linux-musl --bin kn
 
-      - name: "Upload kn-linux-amd64 to Generic Packages"
+      - name: "Upload kn binaries to Generic Packages"
         env:
           GAMBI_2LP_IN_TOKEN: ${{ secrets.REGISTRY_TOKEN || secrets.GAMBI_2LP_IN_TOKEN || secrets.FORGEJO_TOKEN }}
         run: |
           cccp package upload target/x86_64-unknown-linux-musl/release/kn --version nightly --filename kn-linux-amd64
+          cccp package upload target/x86_64-unknown-linux-musl/release/kn --version nightly --filename kn

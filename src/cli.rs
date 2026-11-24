@@ -576,7 +576,9 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                         )?;
                         println!("  ✓ Site publicado com sucesso: {}", rep.url);
                     } else {
-                        println!("  ⚠ Diretório de site '{:?}' não encontrado.", site_dir);
+                        return Err(
+                            format!("Diretório de site '{:?}' não encontrado.", site_dir).into(),
+                        );
                     }
                 }
             }
@@ -598,10 +600,11 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                         println!("  ✓ Stack '{}' implantada em {}", sv.stack, sv.node);
                     }
                     crate::cd::ssh_deploy::DeployOutcome::RolledBack { reason } => {
-                        println!(
-                            "  ⚠ Stack '{}' falhou e foi revertida: {}",
+                        return Err(format!(
+                            "Stack '{}' falhou e foi revertida: {}",
                             sv.stack, reason
-                        );
+                        )
+                        .into());
                     }
                 }
             }
