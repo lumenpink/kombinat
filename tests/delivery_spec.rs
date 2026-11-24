@@ -67,6 +67,10 @@ node = "obione"
     assert_eq!(bin.name, "matraca");
     assert_eq!(bin.target, "banca");
     assert_eq!(bin.platforms, vec!["x86_64-unknown-linux-gnu"]);
+    assert!(
+        !bin.purge_gambi,
+        "purge_gambi deve ter padrão false quando omitido"
+    );
 
     let mobile = config.mobile.unwrap();
     assert_eq!(mobile.target, "pratilera");

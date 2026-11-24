@@ -134,7 +134,7 @@ impl DeliveryConfig {
             name: b.name.unwrap_or_else(|| project_name.clone()),
             target: b.target.unwrap_or_else(|| "banca".to_string()),
             platforms: b.platforms.unwrap_or_default(),
-            purge_gambi: b.purge_gambi.unwrap_or(true),
+            purge_gambi: b.purge_gambi.unwrap_or(false),
             max_stable: b.retention.as_ref().and_then(|r| r.stable).unwrap_or(5),
             max_nightly: b.retention.as_ref().and_then(|r| r.nightly).unwrap_or(10),
         });
