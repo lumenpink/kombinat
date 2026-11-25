@@ -1,6 +1,6 @@
 [package]
 name = "kombinat"
-version = "0.1.0-dev.133+20261124.7191ebc"
+version = "0.1.0-dev.134+20261124.c17e73d"
 edition = "2024"
 description = "Daemon generalista de integracao continua e atualizacao em cascata de dependencias do ecossistema Gosplan"
 license = "GPL-3.0"
