@@ -14,7 +14,7 @@ No container `gossnabd`, a variável global `DEPLOY_SSH_USER=lumen` é definida 
   - *Motivo:* Se o `compose.yaml` ou algum ambiente futuro definir `DEPLOY_SSH_USER=lumen`, o `kombinat` continuará funcionando corretamente para `obione` e `obitwo` sem exigir alteração de infraestrutura.
 
 ### 3. Critérios de Aceite
-- `SshDeployConfig::from_env("obione").user == "ubuntu"`
-- `SshDeployConfig::from_env("obitwo").user == "ubuntu"`
-- `SshDeployConfig::from_env("obizero").user == "lumen"` (ou `DEPLOY_SSH_USER` se definido)
-- `DEPLOY_SSH_USER_<HOST>` sobrescreve qualquer default.
+- [x] `SshDeployConfig::from_env("obione").user == "ubuntu"`
+- [x] `SshDeployConfig::from_env("obitwo").user == "ubuntu"`
+- [x] `SshDeployConfig::from_env("obizero").user == "lumen"` (ou `DEPLOY_SSH_USER` se definido)
+- [x] `DEPLOY_SSH_USER_<HOST>` sobrescreve qualquer default.
