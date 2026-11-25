@@ -11,6 +11,6 @@ Em `src/cd/staging.rs`, `dispatch_staged_site` apagava `site.tar.gz` da Gambi im
   - *Motivo:* Sem purga, os tarballs efêmeros de staging acumulariam na Gambi. Purgar apenas após o sucesso global preserva tanto a limpeza da Gambi quanto a idempotência em retries.
 
 ### 3. Critérios de Aceite
-- [ ] `dispatch_staged_site_without_purge` (ou `dispatch_staged_site` sem purga imediata) não deleta `site.tar.gz` durante o passo `[sites]`.
-- [ ] `Commands::Delivery` em `src/cli.rs` purga `site.tar.gz` ao final somente após todas as frentes concluírem com sucesso.
-- [ ] Testes aprovados (`staging_spec`, `cccp check --strict`).
+- [x] `dispatch_staged_site_without_purge` (ou `dispatch_staged_site` sem purga imediata) não deleta `site.tar.gz` durante o passo `[sites]`.
+- [x] `Commands::Delivery` em `src/cli.rs` purga `site.tar.gz` ao final somente após todas as frentes concluírem com sucesso.
+- [x] Testes aprovados (`staging_spec`, `cccp check --strict`).
