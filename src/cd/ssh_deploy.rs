@@ -30,9 +30,32 @@ impl Default for SshDeployConfig {
     }
 }
 
+/// Resolve o usuário SSH canônico para o nó alvo.
+/// Precedência: `DEPLOY_SSH_USER_<HOST>` -> mapeamento canônico (`obione`/`obitwo` = `ubuntu`)
+/// -> `DEPLOY_SSH_USER` -> `"lumen"`.
+pub fn resolve_ssh_user_for_host(host: &str) -> String {
+    let normalized = host.trim();
+    let host_env_key = format!(
+        "DEPLOY_SSH_USER_{}",
+        normalized.to_ascii_uppercase().replace(['-', '.'], "_")
+    );
+    if let Ok(explicit) = env::var(&host_env_key) {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+
+    if normalized.eq_ignore_ascii_case("obione") || normalized.eq_ignore_ascii_case("obitwo") {
+        return "ubuntu".to_string();
+    }
+
+    env::var("DEPLOY_SSH_USER").unwrap_or_else(|_| "lumen".to_string())
+}
+
 impl SshDeployConfig {
     pub fn from_env(host: &str) -> Self {
-        let user = env::var("DEPLOY_SSH_USER").unwrap_or_else(|_| "lumen".to_string());
+        let user = resolve_ssh_user_for_host(host);
         let key_path = env::var("DEPLOY_SSH_KEY")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("/etc/gossnab/keys/deploy_key"));
