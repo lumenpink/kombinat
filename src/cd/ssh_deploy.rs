@@ -223,3 +223,16 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ssh_user_mapping_for_nodes() {
+        assert_eq!(SshDeployConfig::from_env("obione").user, "ubuntu");
+        assert_eq!(SshDeployConfig::from_env("obitwo").user, "ubuntu");
+        assert_eq!(SshDeployConfig::from_env("OBIONE").user, "ubuntu");
+        assert_eq!(SshDeployConfig::from_env("obizero").user, "lumen");
+    }
+}
