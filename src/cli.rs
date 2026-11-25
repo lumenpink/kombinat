@@ -530,6 +530,11 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 }
             }
 
+            let mut pending_staging_purge: Option<(
+                crate::cd::staging::StagingPackageDownloader,
+                String,
+            )> = None;
+
             if let Some(ref s) = config.sites {
                 let pages_cfg = crate::cd::pages::CloudflarePagesConfig::from_env();
                 if let Some(ref app_name) = args.app {
@@ -568,6 +573,7 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                         "  ✓ Site '{}' publicado via Generic Packages ({} arquivos): {}",
                         s.name, rep.files_count, rep.url
                     );
+                    pending_staging_purge = Some((downloader, bundle_name));
                 } else {
                     let site_dir = args.dir.join(&s.dir);
                     if site_dir.exists() {
@@ -607,6 +613,10 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                         .into());
                     }
                 }
+            }
+
+            if let Some((dl, fname)) = pending_staging_purge {
+                crate::cd::staging::purge_staged_artifact(&dl, &fname);
             }
 
             println!("✓ Orquestração de entrega concluída.");

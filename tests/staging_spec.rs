@@ -168,29 +168,27 @@ fn test_dispatch_staged_site_does_not_purge_immediately() {
     let handle = std::thread::spawn(move || {
         // Aceita até 2 conexões (GET e possível DELETE indevido) com timeout curto
         listener.set_nonblocking(false).unwrap();
-        for stream in listener.incoming().take(2) {
-            if let Ok(mut s) = stream {
-                let mut buf = [0u8; 1024];
-                let n = s.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]);
-                if req.starts_with("DELETE ") {
-                    saw_delete_clone.store(true, Ordering::SeqCst);
-                    let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n");
-                    break;
-                } else {
-                    let resp_hdr = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        tar_bytes.len()
-                    );
-                    let _ = s.write_all(resp_hdr.as_bytes());
-                    let _ = s.write_all(&tar_bytes);
-                }
+        for mut s in listener.incoming().take(2).flatten() {
+            let mut buf = [0u8; 1024];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            if req.starts_with("DELETE ") {
+                saw_delete_clone.store(true, Ordering::SeqCst);
+                let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n");
+                break;
+            } else {
+                let resp_hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    tar_bytes.len()
+                );
+                let _ = s.write_all(resp_hdr.as_bytes());
+                let _ = s.write_all(&tar_bytes);
             }
         }
     });
 
     let dl = StagingPackageDownloader::new(
-        &format!("http://{}", addr),
+        format!("http://{}", addr),
         "tok",
         "lumen",
         "mocambo",

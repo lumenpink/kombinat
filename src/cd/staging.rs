@@ -112,7 +112,8 @@ pub fn unpack_site_tarball(tarball_path: &Path, dest_dir: &Path) -> Result<usize
     Ok(count)
 }
 
-/// Orquestra o ciclo completo de ingestão de staging, desempacotamento, publicação no Cloudflare Pages e purga
+/// Orquestra o ciclo de ingestão de staging, desempacotamento e publicação no Cloudflare Pages
+/// sem purgar o tarball da forja imediatamente, preservando a idempotência em caso de falha em frentes posteriores.
 pub fn dispatch_staged_site(
     downloader: &StagingPackageDownloader,
     filename: &str,
@@ -133,7 +134,14 @@ pub fn dispatch_staged_site(
         crate::cd::pages::publish_pages_site(project_name, &unpacked_dir, branch, pages_cfg)
             .map_err(|e| e.to_string())?;
 
-    // 4. Purgar artefato efêmero da forja
+    // 4. Limpeza de arquivos temporários locais
+    let _ = fs::remove_dir_all(staging_tmp_dir);
+
+    Ok(report)
+}
+
+/// Purga o artefato efêmero de staging da forja após todas as frentes do delivery concluírem com sucesso.
+pub fn purge_staged_artifact(downloader: &StagingPackageDownloader, filename: &str) {
     let _ = crate::gossnab::GossnabClient::purge_gambi_staging_package(
         &downloader.forge_url,
         &downloader.token,
@@ -142,9 +150,4 @@ pub fn dispatch_staged_site(
         &downloader.version,
         filename,
     );
-
-    // 5. Limpeza de arquivos temporários
-    let _ = fs::remove_dir_all(staging_tmp_dir);
-
-    Ok(report)
 }
