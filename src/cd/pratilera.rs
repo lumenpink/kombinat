@@ -152,7 +152,7 @@ pub fn sign_apk(
     Ok(output_path)
 }
 
-/// Constrói ou atualiza o `index-v1.json` da Pratilera apontando para `https://bucket.2lp.in`.
+/// Constrói ou atualiza o `index-v1.json` da Pratilera apontando para `https://bucket.2lp.in/pratilera`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_pratilera_index_v1(
     app_id: &str,
@@ -173,7 +173,7 @@ pub fn build_pratilera_index_v1(
             "repo": {
                 "name": "A Pratilera (Banca 2lp)",
                 "description": "Loja e Repositório Autônomo de Aplicativos do Ecossistema 2lp. Fanzines, paredões, correio e ferramentas de calçada.",
-                "address": "https://bucket.2lp.in",
+                "address": "https://bucket.2lp.in/pratilera",
                 "icon": "icon.png",
                 "timestamp": now_ms,
                 "version": 20
@@ -190,7 +190,7 @@ pub fn build_pratilera_index_v1(
     if let Some(repo) = root.get_mut("repo").and_then(|r| r.as_object_mut()) {
         repo.insert(
             "address".to_string(),
-            serde_json::Value::String("https://bucket.2lp.in".to_string()),
+            serde_json::Value::String("https://bucket.2lp.in/pratilera".to_string()),
         );
         repo.insert(
             "timestamp".to_string(),
@@ -399,9 +399,9 @@ fn crc_checksum(data: &[u8]) -> u32 {
     !crc
 }
 
-/// Retorna as chaves R2 onde o APK assinado deve ficar acessível (`<app>.apk` e `pratilera/<app>.apk`).
-pub fn pratilera_r2_apk_keys(app: &str) -> [String; 2] {
-    [format!("{app}.apk"), format!("pratilera/{app}.apk")]
+/// Retorna as chaves R2 onde o APK assinado deve ser gravado (`pratilera/<app>.apk`).
+pub fn pratilera_r2_apk_keys(app: &str) -> [String; 1] {
+    [format!("pratilera/{app}.apk")]
 }
 
 /// Resolve o `versionCode` do APK via `aapt2` (se disponível) ou fallback determinístico pela versão.
@@ -452,7 +452,7 @@ pub fn resolve_apk_version_code(apk_path: &Path, version: &str) -> u64 {
 /// Orquestra a entrega completa de `[mobile]` no R2:
 /// 1. Baixa APK dos pacotes genéricos da Gambi;
 /// 2. Assina o APK com `apksigner`;
-/// 3. Faz upload de `<app>.apk` e `pratilera/<app>.apk` no R2 (`twolp-bucket`);
+/// 3. Faz upload de `pratilera/<app>.apk` no R2 (`twolp-bucket`);
 /// 4. Carrega `pratilera/index-v1.json` do R2, atualiza a entrada do app e sobe de volta;
 /// 5. Empacota e assina `pratilera/index-v1.jar` e sobe no R2.
 #[allow(clippy::too_many_arguments)]
@@ -498,7 +498,7 @@ pub fn deliver_mobile_from_gambi(
     let apk_hash = format!("{:x}", hasher.finalize());
     let apk_size = signed_bytes.len() as u64;
 
-    // 2. Upload para twolp-bucket/<app>.apk e twolp-bucket/pratilera/<app>.apk
+    // 2. Upload para twolp-bucket/pratilera/<app>.apk
     let canonical_apk_name = format!("{}.apk", app);
     for r2_key in pratilera_r2_apk_keys(app) {
         r2_put_object(

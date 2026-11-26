@@ -46,7 +46,10 @@ fn test_build_pratilera_index_v1_and_sign_jar() {
         None,
     );
 
-    assert_eq!(index_json["repo"]["address"], "https://bucket.2lp.in");
+    assert_eq!(
+        index_json["repo"]["address"],
+        "https://bucket.2lp.in/pratilera"
+    );
     let apps = index_json["apps"].as_array().expect("apps array");
     assert!(
         apps.iter()
@@ -63,9 +66,9 @@ fn test_build_pratilera_index_v1_and_sign_jar() {
 }
 
 #[test]
-fn test_pratilera_r2_apk_keys_includes_root_and_pratilera_prefix() {
+fn test_pratilera_r2_apk_keys_uses_pratilera_prefix_only() {
     let keys = pratilera_r2_apk_keys("mocambo");
-    assert_eq!(keys, ["mocambo.apk", "pratilera/mocambo.apk"]);
+    assert_eq!(keys, ["pratilera/mocambo.apk"]);
 }
 
 #[test]
