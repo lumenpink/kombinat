@@ -1,5 +1,6 @@
 use kombinat::cd::pratilera::{
-    ApkSignatureConfig, build_pratilera_index_v1, package_and_sign_jar_file,
+    ApkSignatureConfig, build_pratilera_index_v1, package_and_sign_jar_file, pratilera_r2_apk_keys,
+    resolve_apk_version_code,
 };
 use std::fs;
 use tempfile::tempdir;
@@ -59,4 +60,30 @@ fn test_build_pratilera_index_v1_and_sign_jar() {
     let json_bytes = serde_json::to_vec_pretty(&index_json).unwrap();
     let jar_bytes = package_and_sign_jar_file(&json_bytes, &sig_cfg).expect("JAR package and sign");
     assert!(!jar_bytes.is_empty());
+}
+
+#[test]
+fn test_pratilera_r2_apk_keys_includes_root_and_pratilera_prefix() {
+    let keys = pratilera_r2_apk_keys("mocambo");
+    assert_eq!(keys, ["mocambo.apk", "pratilera/mocambo.apk"]);
+}
+
+#[test]
+fn test_resolve_apk_version_code_from_dev_and_semver_versions() {
+    let tmp = tempdir().unwrap();
+    let fake_apk = tmp.path().join("mocambo.apk");
+    fs::write(&fake_apk, b"PK\x03\x04dummy").unwrap();
+
+    assert_eq!(
+        resolve_apk_version_code(
+            &fake_apk,
+            "0.3.0-dev.94+20261124.3f981b0-dev.20261125.ca7a1ca"
+        ),
+        94
+    );
+    assert_eq!(
+        resolve_apk_version_code(&fake_apk, "0.6.0-dev.211+20261125.b2df7ca"),
+        211
+    );
+    assert_eq!(resolve_apk_version_code(&fake_apk, "1.2.3"), 10203);
 }
