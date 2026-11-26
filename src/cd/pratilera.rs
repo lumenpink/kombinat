@@ -152,7 +152,7 @@ pub fn sign_apk(
     Ok(output_path)
 }
 
-/// Constrói ou atualiza o `index-v1.json` da Pratilera apontando para `https://bucket.2lp.in/pratilera`.
+/// Constrói ou atualiza o `index-v1.json` da Pratilera apontando para `https://pratilera.2lp.in`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_pratilera_index_v1(
     app_id: &str,
@@ -173,7 +173,7 @@ pub fn build_pratilera_index_v1(
             "repo": {
                 "name": "A Pratilera (Banca 2lp)",
                 "description": "Loja e Repositório Autônomo de Aplicativos do Ecossistema 2lp. Fanzines, paredões, correio e ferramentas de calçada.",
-                "address": "https://bucket.2lp.in/pratilera",
+                "address": "https://pratilera.2lp.in",
                 "icon": "icon.png",
                 "timestamp": now_ms,
                 "version": 20
@@ -190,7 +190,7 @@ pub fn build_pratilera_index_v1(
     if let Some(repo) = root.get_mut("repo").and_then(|r| r.as_object_mut()) {
         repo.insert(
             "address".to_string(),
-            serde_json::Value::String("https://bucket.2lp.in/pratilera".to_string()),
+            serde_json::Value::String("https://pratilera.2lp.in".to_string()),
         );
         repo.insert(
             "timestamp".to_string(),

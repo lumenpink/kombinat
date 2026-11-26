@@ -46,10 +46,7 @@ fn test_build_pratilera_index_v1_and_sign_jar() {
         None,
     );
 
-    assert_eq!(
-        index_json["repo"]["address"],
-        "https://bucket.2lp.in/pratilera"
-    );
+    assert_eq!(index_json["repo"]["address"], "https://pratilera.2lp.in");
     let apps = index_json["apps"].as_array().expect("apps array");
     assert!(
         apps.iter()
