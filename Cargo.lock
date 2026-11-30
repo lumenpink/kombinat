@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "kombinat"
-version = "0.1.0-dev.144+20261126.f66a40d"
+version = "0.1.0-dev.145+20261126.328c9b6"
 dependencies = [
  "chrono",
  "clap",

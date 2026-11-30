@@ -1,6 +1,7 @@
 //! Motor de Bumps em Cascata (`kn cascade`) via API da Gambi.
 //! Propaga apenas versões taggeadas (estáveis) para dependentes Cargo, GOST/perfis e imagens `gost-ci`.
 
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -101,6 +102,108 @@ pub fn update_cargo_toml_dependency(content: &str, pkg: &str, new_version: &str)
         result.push('\n');
     }
     Some(result)
+}
+
+/// Extrai os nomes das dependências declaradas com `registry = "gambi"` em um `Cargo.toml`.
+pub fn extract_gambi_dependencies(content: &str) -> Vec<String> {
+    let mut deps = BTreeSet::new();
+    for line in content.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.contains("registry = \"gambi\"")
+            && trimmed.contains("version = \"")
+            && let Some((name, _)) = trimmed.split_once('=')
+        {
+            let pkg = name.trim();
+            if !pkg.is_empty() {
+                deps.insert(pkg.to_string());
+            }
+        }
+    }
+    deps.into_iter().collect()
+}
+
+/// Coleta todos os ancestrais transitivos de `target_repo` no grafo de dependências Gambi.
+pub fn collect_transitive_ancestors(
+    target_repo: &str,
+    graph: &HashMap<String, Vec<String>>,
+) -> Vec<String> {
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    let mut ancestors = BTreeSet::new();
+
+    visited.insert(target_repo.to_string());
+    if let Some(direct) = graph.get(target_repo) {
+        for dep in direct {
+            if visited.insert(dep.clone()) {
+                queue.push_back(dep.clone());
+            }
+        }
+    }
+
+    while let Some(curr) = queue.pop_front() {
+        ancestors.insert(curr.clone());
+        if let Some(next_deps) = graph.get(&curr) {
+            for dep in next_deps {
+                if visited.insert(dep.clone()) {
+                    queue.push_back(dep.clone());
+                }
+            }
+        }
+    }
+
+    ancestors.into_iter().collect()
+}
+
+/// Retorna o primeiro ancestral transitivo de `target_repo` (excluindo `trigger_pkg`)
+/// que ainda possui execução ativa na CI, funcionando como barreira topológica.
+pub fn find_blocking_active_ancestor<F>(
+    target_repo: &str,
+    trigger_pkg: &str,
+    graph: &HashMap<String, Vec<String>>,
+    mut has_active_ci: F,
+) -> Option<String>
+where
+    F: FnMut(&str) -> bool,
+{
+    for anc in collect_transitive_ancestors(target_repo, graph) {
+        if anc == trigger_pkg || anc == target_repo {
+            continue;
+        }
+        if has_active_ci(&anc) {
+            return Some(anc);
+        }
+    }
+    None
+}
+
+/// Aplica múltiplas atualizações de dependências `registry = "gambi"` em um `Cargo.toml`.
+/// Retorna `(Some(novo_conteudo), pacotes_atualizados)` se ao menos um pacote mudou.
+pub fn apply_consolidated_cargo_bumps(
+    content: &str,
+    updates: &HashMap<String, String>,
+) -> (Option<String>, Vec<String>) {
+    let mut current = content.to_string();
+    let mut bumped = Vec::new();
+
+    let mut keys: Vec<&String> = updates.keys().collect();
+    keys.sort();
+
+    for pkg in keys {
+        let ver = &updates[pkg];
+        if let Some(next) = update_cargo_toml_dependency(&current, pkg, ver) {
+            current = next;
+            bumped.push(pkg.clone());
+        }
+    }
+
+    if bumped.is_empty() {
+        (None, bumped)
+    } else {
+        (Some(current), bumped)
+    }
 }
 
 /// Atualiza `GOSTVER` quando `gost` ou um perfil `gost-profile-*` lança versão taggeada.
@@ -400,10 +503,12 @@ pub fn extract_active_run_ids(payload: &serde_json::Value) -> Vec<u64> {
         .unwrap_or_default()
 }
 
-/// Cancela runs ativas (`running`/`waiting`) de um repositório antes de disparar nova execução.
-/// Contorna a limitação do Forgejo Actions onde `concurrency.cancel-in-progress` não derruba
-/// runs disparadas por `workflow_dispatch`. Falhas individuais registram aviso sem bloquear.
-pub fn cancel_active_workflow_runs(forge_url: &str, owner: &str, repo: &str, token: &str) -> usize {
+fn fetch_repo_actions_runs(
+    forge_url: &str,
+    owner: &str,
+    repo: &str,
+    token: &str,
+) -> Option<serde_json::Value> {
     let base = forge_url.trim_end_matches('/');
     let list_url = format!(
         "{}/api/v1/repos/{}/{}/actions/runs?limit=5",
@@ -413,17 +518,8 @@ pub fn cancel_active_workflow_runs(forge_url: &str, owner: &str, repo: &str, tok
     if !token.is_empty() {
         req = req.header("Authorization", &format!("token {}", token));
     }
-    let payload: serde_json::Value = match req.call() {
-        Ok(mut resp) if resp.status().as_u16() == 200 => match resp.body_mut().read_json() {
-            Ok(v) => v,
-            Err(e) => {
-                eprintln!(
-                    "  ⚠ Aviso: JSON inválido ao listar runs ativas de '{}/{}': {}",
-                    owner, repo, e
-                );
-                return 0;
-            }
-        },
+    match req.call() {
+        Ok(mut resp) if resp.status().as_u16() == 200 => resp.body_mut().read_json().ok(),
         Ok(resp) => {
             eprintln!(
                 "  ⚠ Aviso: listagem de runs ativas de '{}/{}' retornou HTTP {}",
@@ -431,15 +527,68 @@ pub fn cancel_active_workflow_runs(forge_url: &str, owner: &str, repo: &str, tok
                 repo,
                 resp.status()
             );
-            return 0;
+            None
         }
         Err(e) => {
             eprintln!(
                 "  ⚠ Aviso: falha ao consultar runs ativas de '{}/{}': {}",
                 owner, repo, e
             );
-            return 0;
+            None
         }
+    }
+}
+
+/// Retorna `true` se o repositório possui alguma run em estado `running`, `waiting` ou `queued`.
+pub fn repo_has_active_workflow_run(forge_url: &str, owner: &str, repo: &str, token: &str) -> bool {
+    let Some(payload) = fetch_repo_actions_runs(forge_url, owner, repo, token) else {
+        return false;
+    };
+    !extract_active_run_ids(&payload).is_empty()
+}
+
+/// Consulta a versão mais recente publicada de uma crate Cargo no registry da Gambi.
+pub fn fetch_latest_cargo_version(
+    forge_url: &str,
+    owner: &str,
+    package: &str,
+    token: &str,
+) -> Option<String> {
+    let base = forge_url.trim_end_matches('/');
+    let url = format!(
+        "{}/api/v1/packages/{}?type=cargo&q={}&limit=20",
+        base, owner, package
+    );
+    let mut req = ureq::get(&url);
+    if !token.is_empty() {
+        req = req.header("Authorization", &format!("token {}", token));
+    }
+    let mut resp = req.call().ok()?;
+    if resp.status().as_u16() != 200 {
+        return None;
+    }
+    let items: serde_json::Value = resp.body_mut().read_json().ok()?;
+    items.as_array().and_then(|arr| {
+        arr.iter().find_map(|item| {
+            let name = item.get("name").and_then(|v| v.as_str())?;
+            if name == package {
+                item.get("version")
+                    .and_then(|v| v.as_str())
+                    .map(normalize_tag_version)
+            } else {
+                None
+            }
+        })
+    })
+}
+
+/// Cancela runs ativas (`running`/`waiting`) de um repositório antes de disparar nova execução.
+/// Contorna a limitação do Forgejo Actions onde `concurrency.cancel-in-progress` não derruba
+/// runs disparadas por `workflow_dispatch`. Falhas individuais registram aviso sem bloquear.
+pub fn cancel_active_workflow_runs(forge_url: &str, owner: &str, repo: &str, token: &str) -> usize {
+    let base = forge_url.trim_end_matches('/');
+    let Some(payload) = fetch_repo_actions_runs(forge_url, owner, repo, token) else {
+        return 0;
     };
 
     let active_ids = extract_active_run_ids(&payload);
@@ -542,13 +691,12 @@ pub fn execute_cascade(
         }
         CascadeKind::Cargo => {
             let repos = list_owner_repos(forge_url, owner, token)?;
-            let mut updated_count = 0usize;
+            let mut dep_graph: HashMap<String, Vec<String>> = HashMap::new();
+            let mut repo_toml_paths: HashMap<String, Vec<String>> = HashMap::new();
+            let mut direct_dependents: Vec<String> = Vec::new();
 
-            for repo in repos {
-                if repo == package {
-                    continue;
-                }
-                let Some(root_toml) = fetch_raw_file(forge_url, owner, &repo, "Cargo.toml", token)
+            for repo in &repos {
+                let Some(root_toml) = fetch_raw_file(forge_url, owner, repo, "Cargo.toml", token)
                 else {
                     continue;
                 };
@@ -558,35 +706,82 @@ pub fn execute_cascade(
                     candidate_paths.push(format!("{}/Cargo.toml", member));
                 }
 
+                let mut repo_deps = BTreeSet::new();
                 let mut needs_bump = false;
                 for rel in &candidate_paths {
                     let content = if rel == "Cargo.toml" {
                         Some(root_toml.clone())
                     } else {
-                        fetch_raw_file(forge_url, owner, &repo, rel, token)
+                        fetch_raw_file(forge_url, owner, repo, rel, token)
                     };
-                    if let Some(c) = content
-                        && update_cargo_toml_dependency(&c, package, &clean_ver).is_some()
-                    {
-                        needs_bump = true;
-                        break;
+                    if let Some(c) = content {
+                        for dep in extract_gambi_dependencies(&c) {
+                            repo_deps.insert(dep);
+                        }
+                        if repo != package
+                            && update_cargo_toml_dependency(&c, package, &clean_ver).is_some()
+                        {
+                            needs_bump = true;
+                        }
                     }
                 }
 
-                if !needs_bump {
+                dep_graph.insert(repo.clone(), repo_deps.into_iter().collect());
+                if needs_bump {
+                    repo_toml_paths.insert(repo.clone(), candidate_paths);
+                    direct_dependents.push(repo.clone());
+                }
+            }
+
+            let mut updated_count = 0usize;
+            let mut active_ci_cache: HashMap<String, bool> = HashMap::new();
+            let mut latest_ver_cache: HashMap<String, Option<String>> = HashMap::new();
+            latest_ver_cache.insert(package.to_string(), Some(clean_ver.clone()));
+
+            for repo in direct_dependents {
+                if let Some(blocker) =
+                    find_blocking_active_ancestor(&repo, package, &dep_graph, |anc| {
+                        *active_ci_cache.entry(anc.to_string()).or_insert_with(|| {
+                            repo_has_active_workflow_run(forge_url, owner, anc, token)
+                        })
+                    })
+                {
+                    println!(
+                        "  ⏳ [CASCADE] Adiando bump de '{}': ancestral '{}' ainda possui CI ativa na Gambi.",
+                        repo, blocker
+                    );
                     continue;
                 }
 
+                // Consolida versões mais recentes para todas as dependências Gambi deste repositório
+                let mut consolidated_updates: HashMap<String, String> = HashMap::new();
+                if let Some(deps) = dep_graph.get(&repo) {
+                    for dep in deps {
+                        let cached = latest_ver_cache.entry(dep.clone()).or_insert_with(|| {
+                            fetch_latest_cargo_version(forge_url, owner, dep, token)
+                        });
+                        if let Some(v) = cached {
+                            consolidated_updates.insert(dep.clone(), v.clone());
+                        }
+                    }
+                }
+                consolidated_updates.insert(package.to_string(), clean_ver.clone());
+
                 println!("  -> Atualizando dependente Cargo '{}'...", repo);
-                let commit_msg = format!("chore(deps): bump {} to {}", package, clean_ver);
-                let paths_clone = candidate_paths.clone();
-                let pkg_name = package.to_string();
-                let ver_clone = clean_ver.clone();
+                let extra_count = consolidated_updates.len().saturating_sub(1);
+                let commit_msg = if extra_count == 0 {
+                    format!("chore(deps): bump {} to {}", package, clean_ver)
+                } else {
+                    format!("chore(deps): bump {} (+{} deps)", package, extra_count)
+                };
+                let paths_clone = repo_toml_paths.get(&repo).cloned().unwrap_or_default();
+                let updates_clone = consolidated_updates.clone();
                 let tok_clone = token.to_string();
                 let forge_base = forge_url.trim_end_matches('/').to_string();
                 let owner_clone = owner.to_string();
+                let repo_clone = repo.clone();
 
-                let did_push = clone_commit_and_push(
+                let push_res = clone_commit_and_push(
                     forge_url,
                     owner,
                     &repo,
@@ -594,51 +789,91 @@ pub fn execute_cascade(
                     &commit_msg,
                     dry_run,
                     move |repo_dir| {
+                        let mut all_bumped = BTreeSet::new();
                         for rel in &paths_clone {
                             let full: PathBuf = repo_dir.join(rel);
-                            if let Ok(orig) = fs::read_to_string(&full)
-                                && let Some(updated) =
-                                    update_cargo_toml_dependency(&orig, &pkg_name, &ver_clone)
-                            {
-                                fs::write(&full, updated).map_err(|e| e.to_string())?;
+                            if let Ok(orig) = fs::read_to_string(&full) {
+                                let (updated_opt, bumped) =
+                                    apply_consolidated_cargo_bumps(&orig, &updates_clone);
+                                if let Some(updated) = updated_opt {
+                                    fs::write(&full, updated).map_err(|e| e.to_string())?;
+                                    for b in bumped {
+                                        all_bumped.insert(b);
+                                    }
+                                }
                             }
                         }
 
-                        // Atualiza Cargo.lock via cargo update -p <pkg>
+                        if all_bumped.is_empty() {
+                            return Ok(());
+                        }
+
                         let gambi_index =
                             format!("sparse+{}/api/packages/{}/cargo/", forge_base, owner_clone);
-                        let mut cargo_cmd = Command::new("cargo");
-                        cargo_cmd
-                            .args(["update", "-p", &pkg_name])
+
+                        for pkg_name in &all_bumped {
+                            let mut cargo_cmd = Command::new("cargo");
+                            cargo_cmd
+                                .args(["update", "-p", pkg_name])
+                                .current_dir(repo_dir)
+                                .env("CARGO_REGISTRIES_GAMBI_INDEX", &gambi_index);
+                            if !tok_clone.is_empty() {
+                                cargo_cmd.env(
+                                    "CARGO_REGISTRIES_GAMBI_TOKEN",
+                                    format!("Bearer {}", tok_clone),
+                                );
+                            }
+                            let cargo_out = cargo_cmd.output().map_err(|e| {
+                                format!("Falha ao executar cargo update -p {}: {}", pkg_name, e)
+                            })?;
+                            if !cargo_out.status.success() {
+                                return Err(format!(
+                                    "cargo update -p {} falhou em {}: {}",
+                                    pkg_name,
+                                    repo_dir.display(),
+                                    String::from_utf8_lossy(&cargo_out.stderr)
+                                ));
+                            }
+                        }
+
+                        // Pré-validação de compilação antes de enviar o bump para a main
+                        let mut check_cmd = Command::new("cargo");
+                        check_cmd
+                            .args(["check", "--workspace"])
                             .current_dir(repo_dir)
                             .env("CARGO_REGISTRIES_GAMBI_INDEX", &gambi_index);
                         if !tok_clone.is_empty() {
-                            cargo_cmd.env(
+                            check_cmd.env(
                                 "CARGO_REGISTRIES_GAMBI_TOKEN",
                                 format!("Bearer {}", tok_clone),
                             );
                         }
-                        let cargo_out = cargo_cmd.output().map_err(|e| {
-                            format!("Falha ao executar cargo update -p {}: {}", pkg_name, e)
+                        let check_out = check_cmd.output().map_err(|e| {
+                            format!("Falha ao executar cargo check em {}: {}", repo_clone, e)
                         })?;
-                        if !cargo_out.status.success() {
+                        if !check_out.status.success() {
                             return Err(format!(
-                                "cargo update -p {} falhou em {}: {}",
-                                pkg_name,
-                                repo_dir.display(),
-                                String::from_utf8_lossy(&cargo_out.stderr)
+                                "cargo check falhou em {} após bump consolidado (aguardando convergência): {}",
+                                repo_clone,
+                                String::from_utf8_lossy(&check_out.stderr)
                             ));
                         }
                         Ok(())
                     },
-                )?;
+                );
 
-                if did_push {
-                    updated_count += 1;
-                    println!(
-                        "  ✓ '{}' atualizado para {} @ {}.",
-                        repo, package, clean_ver
-                    );
+                match push_res {
+                    Ok(true) => {
+                        updated_count += 1;
+                        println!(
+                            "  ✓ '{}' atualizado para {} @ {}.",
+                            repo, package, clean_ver
+                        );
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        eprintln!("  ⚠ [CASCADE] Bump de '{}' adiado/ignorado: {}", repo, e);
+                    }
                 }
             }
 

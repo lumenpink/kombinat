@@ -1,7 +1,9 @@
 use clap::Parser;
 use kombinat::cd::cascade::{
-    extract_active_run_ids, extract_workspace_members, is_tagged_stable_version,
-    trigger_gost_ci_rebuild, update_cargo_toml_dependency, update_gostver_for_release,
+    apply_consolidated_cargo_bumps, collect_transitive_ancestors, extract_active_run_ids,
+    extract_gambi_dependencies, extract_workspace_members, find_blocking_active_ancestor,
+    is_tagged_stable_version, trigger_gost_ci_rebuild, update_cargo_toml_dependency,
+    update_gostver_for_release,
 };
 use kombinat::cli::{Cli, Commands};
 
@@ -159,4 +161,83 @@ fn test_trigger_gost_ci_cancels_active_runs_before_dispatch() {
     assert!(recorded[3].starts_with(
         "POST /api/v1/repos/lumen/gost-ci/actions/workflows/build-images.yml/dispatches"
     ));
+}
+
+#[test]
+fn test_extract_gambi_dependencies_ignores_comments_and_non_gambi() {
+    let toml = r#"
+[dependencies]
+# joaju-old = { version = "0.1.0", registry = "gambi" }
+joaju-csv = { version = "=0.2.0-dev.50", registry = "gambi" }
+joaju-pedigree = { version = "0.2.0-dev.108", registry = "gambi" }
+serde = { version = "1.0", features = ["derive"] }
+"#;
+    let deps = extract_gambi_dependencies(toml);
+    assert_eq!(deps, vec!["joaju-csv", "joaju-pedigree"]);
+}
+
+#[test]
+fn test_topological_barrier_defers_diamond_when_sibling_or_ancestor_is_running() {
+    use std::collections::HashMap;
+
+    let mut graph: HashMap<String, Vec<String>> = HashMap::new();
+    graph.insert(
+        "joaju".into(),
+        vec![
+            "joaju-table".into(),
+            "joaju-pedigree".into(),
+            "joaju-markdown".into(),
+        ],
+    );
+    graph.insert("joaju-table".into(), vec!["joaju-csv".into()]);
+    graph.insert("joaju-pedigree".into(), vec!["joaju-csv".into()]);
+    graph.insert("joaju-markdown".into(), vec!["joaju-table".into()]);
+    graph.insert("joaju-csv".into(), vec![]);
+
+    let ancestors = collect_transitive_ancestors("joaju", &graph);
+    assert_eq!(
+        ancestors,
+        vec![
+            "joaju-csv",
+            "joaju-markdown",
+            "joaju-pedigree",
+            "joaju-table"
+        ]
+    );
+
+    // Quando joaju-table dispara, mas joaju-pedigree ainda está na fila da CI, deve bloquear
+    let blocker = find_blocking_active_ancestor("joaju", "joaju-table", &graph, |anc| {
+        anc == "joaju-pedigree"
+    });
+    assert_eq!(blocker.as_deref(), Some("joaju-pedigree"));
+
+    // Quando todos os outros ancestrais estão ociosos, deve liberar
+    let clear = find_blocking_active_ancestor("joaju", "joaju-pedigree", &graph, |_| false);
+    assert!(clear.is_none());
+}
+
+#[test]
+fn test_apply_consolidated_cargo_bumps_updates_all_outdated_gambi_deps() {
+    use std::collections::HashMap;
+
+    let input = r#"[dependencies]
+joaju-table = { version = "=0.2.0-dev.66", registry = "gambi" }
+joaju-pedigree = { version = "=0.2.0-dev.108", registry = "gambi" }
+joaju-markdown = { version = "=0.1.0-dev.51", registry = "gambi" }
+"#;
+    let mut updates = HashMap::new();
+    updates.insert("joaju-table".into(), "0.2.0-dev.70+20261128.4df2bf5".into());
+    updates.insert("joaju-pedigree".into(), "0.2.0-dev.110".into());
+    updates.insert("joaju-markdown".into(), "0.1.0-dev.51".into());
+
+    let (updated_opt, bumped) = apply_consolidated_cargo_bumps(input, &updates);
+    let updated = updated_opt.expect("deve consolidar duas atualizacoes");
+    assert!(updated.contains(r#"joaju-table = { version = "=0.2.0-dev.70", registry = "gambi" }"#));
+    assert!(
+        updated.contains(r#"joaju-pedigree = { version = "=0.2.0-dev.110", registry = "gambi" }"#)
+    );
+    assert!(
+        updated.contains(r#"joaju-markdown = { version = "=0.1.0-dev.51", registry = "gambi" }"#)
+    );
+    assert_eq!(bumped, vec!["joaju-pedigree", "joaju-table"]);
 }
