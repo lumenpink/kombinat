@@ -53,5 +53,10 @@ jobs:
         env:
           GAMBI_2LP_IN_TOKEN: ${{ secrets.REGISTRY_TOKEN || secrets.GAMBI_2LP_IN_TOKEN || secrets.FORGEJO_TOKEN }}
         run: |
+          BASE_VER=$(head -n 1 VERSION 2>/dev/null | cut -d'+' -f1 | tr -d ' \r\n' || echo "0.1.0-dev")
+          GIT_SHA=$(git rev-parse --short HEAD)
+          DATE_STAMP=$(date -u +%Y%m%d)
+          VERSION="${BASE_VER}+${DATE_STAMP}.${GIT_SHA}"
           cccp package upload target/x86_64-unknown-linux-musl/release/kn --version nightly --filename kn-linux-amd64
           cccp package upload target/x86_64-unknown-linux-musl/release/kn --version nightly --filename kn
+          cccp package upload target/x86_64-unknown-linux-musl/release/kn --version "$VERSION" --filename kn
