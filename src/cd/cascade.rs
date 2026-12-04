@@ -108,6 +108,8 @@ pub fn update_cargo_toml_dependency(content: &str, pkg: &str, new_version: &str)
 pub fn extract_gambi_dependencies(content: &str) -> Vec<String> {
     extract_gambi_pinned_dependencies(content)
         .into_keys()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect()
 }
 
