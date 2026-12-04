@@ -106,7 +106,14 @@ pub fn update_cargo_toml_dependency(content: &str, pkg: &str, new_version: &str)
 
 /// Extrai os nomes das dependências declaradas com `registry = "gambi"` em um `Cargo.toml`.
 pub fn extract_gambi_dependencies(content: &str) -> Vec<String> {
-    let mut deps = BTreeSet::new();
+    extract_gambi_pinned_dependencies(content)
+        .into_keys()
+        .collect()
+}
+
+/// Extrai mapa `pkg -> version_req` (sem `=` nem `+build`) de dependências `registry = "gambi"`.
+pub fn extract_gambi_pinned_dependencies(content: &str) -> HashMap<String, String> {
+    let mut deps = HashMap::new();
     for line in content.lines() {
         let trimmed = line.trim_start();
         if trimmed.starts_with('#') {
@@ -115,14 +122,26 @@ pub fn extract_gambi_dependencies(content: &str) -> Vec<String> {
         if trimmed.contains("registry = \"gambi\"")
             && trimmed.contains("version = \"")
             && let Some((name, _)) = trimmed.split_once('=')
+            && let Some(v_start) = trimmed.find("version = \"")
         {
             let pkg = name.trim();
-            if !pkg.is_empty() {
-                deps.insert(pkg.to_string());
+            let val_start = v_start + "version = \"".len();
+            if !pkg.is_empty()
+                && let Some(v_end_rel) = trimmed[val_start..].find('"')
+            {
+                let raw_ver = &trimmed[val_start..val_start + v_end_rel];
+                let clean = raw_ver
+                    .trim()
+                    .trim_start_matches('=')
+                    .split('+')
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                deps.insert(pkg.to_string(), clean);
             }
         }
     }
-    deps.into_iter().collect()
+    deps
 }
 
 /// Coleta todos os ancestrais transitivos de `target_repo` no grafo de dependências Gambi.
@@ -177,6 +196,43 @@ where
         }
     }
     None
+}
+
+/// Retorna o primeiro ancestral transitivo de `target_repo` que ainda pina `trigger_pkg`
+/// em uma versão anterior à `target_version` (impedindo resolução do Cargo antes de o ancestral convergir).
+pub fn find_unconverged_pinned_ancestor(
+    target_repo: &str,
+    trigger_pkg: &str,
+    target_version: &str,
+    graph: &HashMap<String, Vec<String>>,
+    pinned_by_repo: &HashMap<String, HashMap<String, String>>,
+) -> Option<String> {
+    let target_clean = normalize_tag_version(target_version);
+    let target_base = target_clean.split('+').next().unwrap_or(&target_clean);
+
+    for anc in collect_transitive_ancestors(target_repo, graph) {
+        if anc == trigger_pkg || anc == target_repo {
+            continue;
+        }
+        if let Some(anc_pins) = pinned_by_repo.get(&anc)
+            && let Some(pinned_ver) = anc_pins.get(trigger_pkg)
+            && pinned_ver != target_base
+        {
+            return Some(anc);
+        }
+    }
+    None
+}
+
+/// Constrói argumentos para atualizar todos os pacotes em uma única invocação `cargo update`,
+/// evitando falhas de resolução quando um pacote atualizado exige nova versão de outro pacote irmão.
+pub fn build_cargo_update_args(bumped: &BTreeSet<String>) -> Vec<String> {
+    let mut args = vec!["update".to_string()];
+    for pkg in bumped {
+        args.push("-p".to_string());
+        args.push(pkg.clone());
+    }
+    args
 }
 
 /// Aplica múltiplas atualizações de dependências `registry = "gambi"` em um `Cargo.toml`.
@@ -547,6 +603,51 @@ pub fn repo_has_active_workflow_run(forge_url: &str, owner: &str, repo: &str, to
     !extract_active_run_ids(&payload).is_empty()
 }
 
+type SemverSortKey = (u64, u64, u64, bool, Vec<(u8, u64, String)>);
+
+fn semver_sort_key(raw: &str) -> SemverSortKey {
+    let clean = normalize_tag_version(raw);
+    let without_build = clean.split('+').next().unwrap_or(&clean);
+    let (core, pre) = match without_build.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (without_build, None),
+    };
+    let mut nums = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    let major = nums.next().unwrap_or(0);
+    let minor = nums.next().unwrap_or(0);
+    let patch = nums.next().unwrap_or(0);
+
+    // SemVer: versão estável (sem prerelease) > versão com prerelease
+    let is_stable = pre.is_none();
+    let pre_parts = pre
+        .map(|p| {
+            p.split('.')
+                .map(|seg| match seg.parse::<u64>() {
+                    Ok(n) => (0u8, n, String::new()),
+                    Err(_) => (1u8, 0, seg.to_string()),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    (major, minor, patch, is_stable, pre_parts)
+}
+
+/// Seleciona a maior versão SemVer de `package` em uma lista JSON de pacotes do Forgejo.
+pub fn select_latest_cargo_version(items: &[serde_json::Value], package: &str) -> Option<String> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let name = item.get("name").and_then(|v| v.as_str())?;
+            if name != package {
+                return None;
+            }
+            let ver = item.get("version").and_then(|v| v.as_str())?;
+            Some(normalize_tag_version(ver))
+        })
+        .max_by(|a, b| semver_sort_key(a).cmp(&semver_sort_key(b)))
+}
+
 /// Consulta a versão mais recente publicada de uma crate Cargo no registry da Gambi.
 pub fn fetch_latest_cargo_version(
     forge_url: &str,
@@ -568,18 +669,9 @@ pub fn fetch_latest_cargo_version(
         return None;
     }
     let items: serde_json::Value = resp.body_mut().read_json().ok()?;
-    items.as_array().and_then(|arr| {
-        arr.iter().find_map(|item| {
-            let name = item.get("name").and_then(|v| v.as_str())?;
-            if name == package {
-                item.get("version")
-                    .and_then(|v| v.as_str())
-                    .map(normalize_tag_version)
-            } else {
-                None
-            }
-        })
-    })
+    items
+        .as_array()
+        .and_then(|arr| select_latest_cargo_version(arr, package))
 }
 
 /// Cancela runs ativas (`running`/`waiting`) de um repositório antes de disparar nova execução.
@@ -692,6 +784,7 @@ pub fn execute_cascade(
         CascadeKind::Cargo => {
             let repos = list_owner_repos(forge_url, owner, token)?;
             let mut dep_graph: HashMap<String, Vec<String>> = HashMap::new();
+            let mut pinned_by_repo: HashMap<String, HashMap<String, String>> = HashMap::new();
             let mut repo_toml_paths: HashMap<String, Vec<String>> = HashMap::new();
             let mut direct_dependents: Vec<String> = Vec::new();
 
@@ -707,6 +800,7 @@ pub fn execute_cascade(
                 }
 
                 let mut repo_deps = BTreeSet::new();
+                let mut repo_pins = HashMap::new();
                 let mut needs_bump = false;
                 for rel in &candidate_paths {
                     let content = if rel == "Cargo.toml" {
@@ -715,8 +809,9 @@ pub fn execute_cascade(
                         fetch_raw_file(forge_url, owner, repo, rel, token)
                     };
                     if let Some(c) = content {
-                        for dep in extract_gambi_dependencies(&c) {
-                            repo_deps.insert(dep);
+                        for (dep, pin_ver) in extract_gambi_pinned_dependencies(&c) {
+                            repo_deps.insert(dep.clone());
+                            repo_pins.insert(dep, pin_ver);
                         }
                         if repo != package
                             && update_cargo_toml_dependency(&c, package, &clean_ver).is_some()
@@ -727,6 +822,7 @@ pub fn execute_cascade(
                 }
 
                 dep_graph.insert(repo.clone(), repo_deps.into_iter().collect());
+                pinned_by_repo.insert(repo.clone(), repo_pins);
                 if needs_bump {
                     repo_toml_paths.insert(repo.clone(), candidate_paths);
                     direct_dependents.push(repo.clone());
@@ -749,6 +845,20 @@ pub fn execute_cascade(
                     println!(
                         "  ⏳ [CASCADE] Adiando bump de '{}': ancestral '{}' ainda possui CI ativa na Gambi.",
                         repo, blocker
+                    );
+                    continue;
+                }
+
+                if let Some(blocker) = find_unconverged_pinned_ancestor(
+                    &repo,
+                    package,
+                    &clean_ver,
+                    &dep_graph,
+                    &pinned_by_repo,
+                ) {
+                    println!(
+                        "  ⏳ [CASCADE] Adiando bump de '{}': ancestral '{}' ainda pina versão anterior de '{}'.",
+                        repo, blocker, package
                     );
                     continue;
                 }
@@ -811,29 +921,28 @@ pub fn execute_cascade(
                         let gambi_index =
                             format!("sparse+{}/api/packages/{}/cargo/", forge_base, owner_clone);
 
-                        for pkg_name in &all_bumped {
-                            let mut cargo_cmd = Command::new("cargo");
-                            cargo_cmd
-                                .args(["update", "-p", pkg_name])
-                                .current_dir(repo_dir)
-                                .env("CARGO_REGISTRIES_GAMBI_INDEX", &gambi_index);
-                            if !tok_clone.is_empty() {
-                                cargo_cmd.env(
-                                    "CARGO_REGISTRIES_GAMBI_TOKEN",
-                                    format!("Bearer {}", tok_clone),
-                                );
-                            }
-                            let cargo_out = cargo_cmd.output().map_err(|e| {
-                                format!("Falha ao executar cargo update -p {}: {}", pkg_name, e)
-                            })?;
-                            if !cargo_out.status.success() {
-                                return Err(format!(
-                                    "cargo update -p {} falhou em {}: {}",
-                                    pkg_name,
-                                    repo_dir.display(),
-                                    String::from_utf8_lossy(&cargo_out.stderr)
-                                ));
-                            }
+                        let update_args = build_cargo_update_args(&all_bumped);
+                        let mut cargo_cmd = Command::new("cargo");
+                        cargo_cmd
+                            .args(&update_args)
+                            .current_dir(repo_dir)
+                            .env("CARGO_REGISTRIES_GAMBI_INDEX", &gambi_index);
+                        if !tok_clone.is_empty() {
+                            cargo_cmd.env(
+                                "CARGO_REGISTRIES_GAMBI_TOKEN",
+                                format!("Bearer {}", tok_clone),
+                            );
+                        }
+                        let cargo_out = cargo_cmd.output().map_err(|e| {
+                            format!("Falha ao executar cargo {}: {}", update_args.join(" "), e)
+                        })?;
+                        if !cargo_out.status.success() {
+                            return Err(format!(
+                                "cargo {} falhou em {}: {}",
+                                update_args.join(" "),
+                                repo_dir.display(),
+                                String::from_utf8_lossy(&cargo_out.stderr)
+                            ));
                         }
 
                         // Pré-validação de compilação antes de enviar o bump para a main

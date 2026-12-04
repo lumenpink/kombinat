@@ -241,3 +241,69 @@ joaju-markdown = { version = "=0.1.0-dev.51", registry = "gambi" }
     );
     assert_eq!(bumped, vec!["joaju-pedigree", "joaju-table"]);
 }
+
+#[test]
+fn test_build_cargo_update_args_consolidates_all_bumped_packages_in_single_call() {
+    use std::collections::BTreeSet;
+
+    let mut bumped = BTreeSet::new();
+    bumped.insert("joaju".to_string());
+    bumped.insert("joaju-refs".to_string());
+
+    let args = kombinat::cd::cascade::build_cargo_update_args(&bumped);
+    assert_eq!(args, vec!["update", "-p", "joaju", "-p", "joaju-refs"]);
+}
+
+#[test]
+fn test_select_latest_cargo_version_picks_highest_semver_regardless_of_api_order() {
+    let items = vec![
+        serde_json::json!({ "name": "joaju-refs", "version": "0.1.0-dev.9+20261110.aaa" }),
+        serde_json::json!({ "name": "joaju-refs", "version": "0.1.0-dev.12+20261117.bbb" }),
+        serde_json::json!({ "name": "joaju-refs", "version": "0.1.0-dev.13+20261117.ccc" }),
+        serde_json::json!({ "name": "other-pkg", "version": "9.9.9" }),
+    ];
+
+    let latest = kombinat::cd::cascade::select_latest_cargo_version(&items, "joaju-refs");
+    assert_eq!(latest.as_deref(), Some("0.1.0-dev.13+20261117.ccc"));
+}
+
+#[test]
+fn test_find_unconverged_pinned_ancestor_defers_when_intermediate_pins_older_version() {
+    use std::collections::HashMap;
+
+    let mut graph: HashMap<String, Vec<String>> = HashMap::new();
+    graph.insert(
+        "joaju".into(),
+        vec!["joaju-table".into(), "joaju-markdown".into()],
+    );
+    graph.insert("joaju-markdown".into(), vec!["joaju-table".into()]);
+    graph.insert("joaju-table".into(), vec![]);
+
+    let mut pinned: HashMap<String, HashMap<String, String>> = HashMap::new();
+    let mut md_pins = HashMap::new();
+    md_pins.insert("joaju-table".into(), "0.2.0-dev.66".into());
+    pinned.insert("joaju-markdown".into(), md_pins);
+
+    let blocker = kombinat::cd::cascade::find_unconverged_pinned_ancestor(
+        "joaju",
+        "joaju-table",
+        "0.2.0-dev.70",
+        &graph,
+        &pinned,
+    );
+    assert_eq!(blocker.as_deref(), Some("joaju-markdown"));
+
+    // Quando joaju-markdown já está pinado na mesma versão, libera
+    pinned
+        .get_mut("joaju-markdown")
+        .unwrap()
+        .insert("joaju-table".into(), "0.2.0-dev.70".into());
+    let clear = kombinat::cd::cascade::find_unconverged_pinned_ancestor(
+        "joaju",
+        "joaju-table",
+        "0.2.0-dev.70",
+        &graph,
+        &pinned,
+    );
+    assert!(clear.is_none());
+}
