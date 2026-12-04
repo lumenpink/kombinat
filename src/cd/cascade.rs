@@ -720,37 +720,67 @@ pub fn cancel_active_workflow_runs(forge_url: &str, owner: &str, repo: &str, tok
     cancelled
 }
 
+/// Retorna os alvos `(repo, workflow_file)` que devem ser reconstruídos quando
+/// uma ferramenta base do ecossistema é publicada (`ci-image`).
+pub fn ci_image_targets_for_package(package: &str) -> Vec<(&'static str, &'static str)> {
+    if package == "kombinat" {
+        vec![("gost-ci", "build-images.yml"), ("gossnab", "ci.yml")]
+    } else {
+        vec![("gost-ci", "build-images.yml")]
+    }
+}
+
+pub fn trigger_workflow_dispatch(
+    forge_url: &str,
+    owner: &str,
+    repo: &str,
+    workflow_file: &str,
+    token: &str,
+    dry_run: bool,
+) -> Result<(), String> {
+    let url = format!(
+        "{}/api/v1/repos/{}/{}/actions/workflows/{}/dispatches",
+        forge_url.trim_end_matches('/'),
+        owner,
+        repo,
+        workflow_file
+    );
+    if dry_run {
+        println!(
+            "  [DRY-RUN] Cancelaria runs ativas em {}/{} e enviaria POST {} {{\"ref\":\"main\"}}",
+            owner, repo, url
+        );
+        return Ok(());
+    }
+    let _ = cancel_active_workflow_runs(forge_url, owner, repo, token);
+    let resp = ureq::post(&url)
+        .header("Authorization", &format!("token {}", token))
+        .header("Content-Type", "application/json")
+        .send_json(serde_json::json!({ "ref": "main" }))
+        .map_err(|e| format!("Falha ao disparar rebuild de {}: {}", repo, e))?;
+    let code = resp.status().as_u16();
+    if code == 200 || code == 201 || code == 204 {
+        println!("  ✓ Rebuild de {} disparado (HTTP {}).", repo, code);
+        Ok(())
+    } else {
+        Err(format!("{} dispatch retornou HTTP {}", repo, code))
+    }
+}
+
 pub fn trigger_gost_ci_rebuild(
     forge_url: &str,
     owner: &str,
     token: &str,
     dry_run: bool,
 ) -> Result<(), String> {
-    let url = format!(
-        "{}/api/v1/repos/{}/gost-ci/actions/workflows/build-images.yml/dispatches",
-        forge_url.trim_end_matches('/'),
-        owner
-    );
-    if dry_run {
-        println!(
-            "  [DRY-RUN] Cancelaria runs ativas em {}/gost-ci e enviaria POST {} {{\"ref\":\"main\"}}",
-            owner, url
-        );
-        return Ok(());
-    }
-    let _ = cancel_active_workflow_runs(forge_url, owner, "gost-ci", token);
-    let resp = ureq::post(&url)
-        .header("Authorization", &format!("token {}", token))
-        .header("Content-Type", "application/json")
-        .send_json(serde_json::json!({ "ref": "main" }))
-        .map_err(|e| format!("Falha ao disparar rebuild do gost-ci: {}", e))?;
-    let code = resp.status().as_u16();
-    if code == 200 || code == 201 || code == 204 {
-        println!("  ✓ Rebuild das imagens gost-ci disparado (HTTP {}).", code);
-        Ok(())
-    } else {
-        Err(format!("gost-ci dispatch retornou HTTP {}", code))
-    }
+    trigger_workflow_dispatch(
+        forge_url,
+        owner,
+        "gost-ci",
+        "build-images.yml",
+        token,
+        dry_run,
+    )
 }
 
 pub fn execute_cascade(
@@ -778,8 +808,11 @@ pub fn execute_cascade(
 
     match kind {
         CascadeKind::CiImage => {
-            trigger_gost_ci_rebuild(forge_url, owner, token, dry_run)?;
-            Ok(1)
+            let targets = ci_image_targets_for_package(package);
+            for (repo, workflow_file) in &targets {
+                trigger_workflow_dispatch(forge_url, owner, repo, workflow_file, token, dry_run)?;
+            }
+            Ok(targets.len())
         }
         CascadeKind::Cargo => {
             let repos = list_owner_repos(forge_url, owner, token)?;

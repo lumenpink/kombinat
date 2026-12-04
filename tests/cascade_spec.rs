@@ -307,3 +307,15 @@ fn test_find_unconverged_pinned_ancestor_defers_when_intermediate_pins_older_ver
     );
     assert!(clear.is_none());
 }
+
+#[test]
+fn test_ci_image_targets_for_kombinat_includes_gossnab_and_gost_ci() {
+    let targets = kombinat::cd::cascade::ci_image_targets_for_package("kombinat");
+    assert_eq!(
+        targets,
+        vec![("gost-ci", "build-images.yml"), ("gossnab", "ci.yml")]
+    );
+
+    let default_targets = kombinat::cd::cascade::ci_image_targets_for_package("cccp");
+    assert_eq!(default_targets, vec![("gost-ci", "build-images.yml")]);
+}
