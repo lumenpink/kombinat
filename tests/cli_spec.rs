@@ -52,7 +52,7 @@ fn test_cli_parsing_status_and_sync() {
     }
 
     let cli_sync = Cli::try_parse_from(["kn", "sync"]).unwrap();
-    assert!(matches!(cli_sync.command, Some(Commands::Sync)));
+    assert!(matches!(cli_sync.command, Some(Commands::Sync(_))));
 }
 
 #[test]
