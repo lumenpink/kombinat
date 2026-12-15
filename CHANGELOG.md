@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **cli:** `kn status` e `kn sync` reais consultando o Gossnab (sem hardcoded `idle/0`; Gossnab fora gera erro explícito e saída não-zero) e `kn publish banca` executando o fluxo real da Banca (upload R2, SHA-256, manifesto `banca.json`, retenção e purga reportada honestamente), com cada etapa impressa somente após a operação correspondente (closes #54)
+
 ### Removed
 - **docker:** purgar Dockerfile, compose.yaml e testes legados de containerizacao (closes #17)
 
