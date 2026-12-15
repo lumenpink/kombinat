@@ -308,3 +308,171 @@ pub fn deliver_binaries_from_gambi(
 
     Ok(uploaded)
 }
+
+/// Chave canônica do manifesto central da Banca dentro do bucket.
+pub const BANCA_MANIFEST_KEY: &str = "banca-artifacts/banca.json";
+
+/// Porta de armazenamento de objetos da Banca (GOST-27: domínio puro,
+/// comunicação por portas). Produção usa [`R2BancaStore`]; testes usam
+/// fakes em memória que registram as operações.
+pub trait BancaStore {
+    fn put_object(
+        &mut self,
+        key: &str,
+        data: &[u8],
+        content_type: &str,
+    ) -> Result<(), Box<dyn std::error::Error>>;
+    fn get_object(&mut self, key: &str) -> Result<Option<Vec<u8>>, Box<dyn std::error::Error>>;
+    fn delete_object(&mut self, key: &str) -> Result<bool, Box<dyn std::error::Error>>;
+}
+
+/// Adaptador de produção da [`BancaStore`] sobre o cliente R2/SigV4.
+pub struct R2BancaStore<'a> {
+    cfg: &'a BancaConfig,
+}
+
+impl<'a> R2BancaStore<'a> {
+    pub fn new(cfg: &'a BancaConfig) -> Self {
+        Self { cfg }
+    }
+}
+
+impl BancaStore for R2BancaStore<'_> {
+    fn put_object(
+        &mut self,
+        key: &str,
+        data: &[u8],
+        content_type: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::cd::r2::r2_put_object(self.cfg, key, data, content_type)
+    }
+    fn get_object(&mut self, key: &str) -> Result<Option<Vec<u8>>, Box<dyn std::error::Error>> {
+        crate::cd::r2::r2_get_object(self.cfg, key)
+    }
+    fn delete_object(&mut self, key: &str) -> Result<bool, Box<dyn std::error::Error>> {
+        crate::cd::r2::r2_delete_object(self.cfg, key)
+    }
+}
+
+/// Etapa da publicação na Banca, sinalizada **somente depois** de a
+/// operação correspondente terminar. É o que autoriza o CLI a imprimir a
+/// linha de OK da etapa (ticket #54: nenhuma linha de OK sem operação).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BancaStep {
+    Uploaded { object_key: String, sha256: String },
+    ManifestSynced { purged_objects: usize },
+    GambiPurged,
+    GambiPurgeSkipped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BancaPublishReport {
+    pub object_key: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+    pub manifest_key: String,
+    pub purged_keys: Vec<String>,
+    /// `None` = purga não pedida; `Some(true)` = purgada; `Some(false)` = pulada.
+    pub gambi_purged: Option<bool>,
+}
+
+/// Publica um binário local na Banca de verdade:
+/// 1. lê o arquivo e calcula o SHA-256;
+/// 2. faz upload do objeto para a chave canônica;
+/// 3. atualiza o manifesto `banca.json`, aplica a retenção do canal
+///    deletando os objetos excedentes e regrava o manifesto;
+/// 4. executa a purga na Gambi somente se um closure de purga for passado
+///    (`Some(true)` = purgou, `Some(false)` = pulada, ex.: sem token).
+///
+/// Qualquer falha interrompe o fluxo propagando o erro, sem emitir os
+/// eventos [`BancaStep`] das etapas não concluídas.
+#[allow(clippy::too_many_arguments)]
+pub fn publish_binary_to_banca(
+    store: &mut dyn BancaStore,
+    file_path: &std::path::Path,
+    app: &str,
+    version: &str,
+    channel: &str,
+    platform: &str,
+    cfg: &BancaConfig,
+    purge_gambi: Option<&dyn Fn() -> Result<bool, Box<dyn std::error::Error>>>,
+    on_step: &mut dyn FnMut(BancaStep),
+) -> Result<BancaPublishReport, Box<dyn std::error::Error>> {
+    if !file_path.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("Arquivo '{}' não encontrado", file_path.display()),
+        )
+        .into());
+    }
+    let filename = file_path
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Nome de arquivo inválido"))?;
+
+    let bytes = std::fs::read(file_path)?;
+    let sha256 = crate::cd::r2::sha256_hex(&bytes);
+    let size_bytes = bytes.len() as u64;
+    let object_key = build_banca_object_key(app, channel, &filename);
+
+    store.put_object(&object_key, &bytes, "application/octet-stream")?;
+    on_step(BancaStep::Uploaded {
+        object_key: object_key.clone(),
+        sha256: sha256.clone(),
+    });
+
+    let mut manifest: BancaManifest = match store.get_object(BANCA_MANIFEST_KEY)? {
+        Some(raw) => serde_json::from_slice(&raw).unwrap_or_default(),
+        None => BancaManifest::default(),
+    };
+    manifest.upsert_entry(BancaEntry {
+        app: app.to_string(),
+        version: version.to_string(),
+        channel: channel.to_string(),
+        platform: platform.to_string(),
+        url: format!(
+            "{}/{}",
+            cfg.public_base_url.trim_end_matches('/'),
+            object_key
+        ),
+        sha256: sha256.clone(),
+        size_bytes,
+        published_at: chrono::Utc::now().to_rfc3339(),
+    });
+
+    let max_allowed = if channel == "stable" {
+        cfg.max_stable
+    } else {
+        cfg.max_nightly
+    };
+    let (_kept, purged_keys) =
+        apply_banca_retention_and_sync(&mut manifest, app, channel, max_allowed);
+    for old_key in &purged_keys {
+        store.delete_object(old_key)?;
+    }
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
+    store.put_object(BANCA_MANIFEST_KEY, &manifest_bytes, "application/json")?;
+    on_step(BancaStep::ManifestSynced {
+        purged_objects: purged_keys.len(),
+    });
+
+    let mut gambi_purged = None;
+    if let Some(purge) = purge_gambi {
+        let done = purge()?;
+        gambi_purged = Some(done);
+        on_step(if done {
+            BancaStep::GambiPurged
+        } else {
+            BancaStep::GambiPurgeSkipped
+        });
+    }
+
+    Ok(BancaPublishReport {
+        object_key,
+        sha256,
+        size_bytes,
+        manifest_key: BANCA_MANIFEST_KEY.to_string(),
+        purged_keys,
+        gambi_purged,
+    })
+}

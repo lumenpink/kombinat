@@ -2,9 +2,7 @@
 //! Gossnab e `kn publish banca` executando o fluxo real da Banca.
 //! Nenhuma linha de OK pode existir sem a operação correspondente.
 
-use kombinat::cd::banca::{
-    BancaConfig, BancaStep, BancaStore, publish_binary_to_banca,
-};
+use kombinat::cd::banca::{BancaConfig, BancaStep, BancaStore, publish_binary_to_banca};
 use kombinat::gossnab::{GossnabClient, resolve_gossnab_url_with};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -60,8 +58,7 @@ impl FakeServer {
                                                 if let Some(v) =
                                                     lower.strip_prefix("content-length:")
                                                 {
-                                                    content_length =
-                                                        v.trim().parse().unwrap_or(0);
+                                                    content_length = v.trim().parse().unwrap_or(0);
                                                 }
                                             }
                                             let body_have = buf.len() - (pos + 4);
@@ -70,11 +67,10 @@ impl FakeServer {
                                             }
                                         }
                                     } else {
-                                        let body_have =
-                                            buf.windows(4).position(|w| w == b"\r\n\r\n").map_or(
-                                                buf.len(),
-                                                |p| buf.len() - (p + 4),
-                                            );
+                                        let body_have = buf
+                                            .windows(4)
+                                            .position(|w| w == b"\r\n\r\n")
+                                            .map_or(buf.len(), |p| buf.len() - (p + 4));
                                         if body_have >= content_length {
                                             break;
                                         }
@@ -95,7 +91,7 @@ impl FakeServer {
                         let (status, resp_body) = handler(&method, &path, &body);
                         let reason = if status == 200 { "OK" } else { "Error" };
                         let resp = format!(
-                            "HTTP/1.1 {} {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                            "HTTP/1.1 {} {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                             status,
                             reason,
                             resp_body.len()
@@ -202,7 +198,11 @@ fn test_status_reflects_injected_pending_artifacts() {
 
     let json = kombinat::cli::format_status_report(&artifacts, true);
     assert!(json.contains("\"pending_artifacts\":2"), "json: {}", json);
-    assert!(!json.contains("idle"), "json não pode ser o hardcoded: {}", json);
+    assert!(
+        !json.contains("idle"),
+        "json não pode ser o hardcoded: {}",
+        json
+    );
 }
 
 #[test]
@@ -260,10 +260,7 @@ impl BancaStore for FakeStore {
         self.objects.insert(key.to_string(), data.to_vec());
         Ok(())
     }
-    fn get_object(
-        &mut self,
-        key: &str,
-    ) -> Result<Option<Vec<u8>>, Box<dyn std::error::Error>> {
+    fn get_object(&mut self, key: &str) -> Result<Option<Vec<u8>>, Box<dyn std::error::Error>> {
         Ok(self.objects.get(key).cloned())
     }
     fn delete_object(&mut self, key: &str) -> Result<bool, Box<dyn std::error::Error>> {
@@ -372,8 +369,10 @@ fn test_publish_banca_upload_failure_emits_no_ok_steps() {
 #[test]
 fn test_publish_banca_retention_deletes_excess_objects() {
     let file = write_tmp_binary();
-    let mut cfg = BancaConfig::default();
-    cfg.max_stable = 2;
+    let cfg = BancaConfig {
+        max_stable: 2,
+        ..Default::default()
+    };
     let mut store = FakeStore::default();
     // Manifesto prévio com 2 versões estáveis do mesmo app/canal.
     let mut manifest = kombinat::cd::banca::BancaManifest::default();
@@ -383,10 +382,7 @@ fn test_publish_banca_retention_deletes_excess_objects() {
             version: v.to_string(),
             channel: "stable".to_string(),
             platform: "x86_64-unknown-linux-gnu".to_string(),
-            url: format!(
-                "https://banca.2lp.in/banca-artifacts/kn/stable/kn-{}",
-                v
-            ),
+            url: format!("https://banca.2lp.in/banca-artifacts/kn/stable/kn-{}", v),
             sha256: "x".to_string(),
             size_bytes: 1,
             published_at: "2026-12-01T00:00:00Z".to_string(),
@@ -445,7 +441,11 @@ fn test_binary_status_without_gossnab_exits_nonzero() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(all.contains("Gossnab"), "erro deve nomear o Gossnab: {}", all);
+    assert!(
+        all.contains("Gossnab"),
+        "erro deve nomear o Gossnab: {}",
+        all
+    );
     assert!(
         !all.contains("\"pending_artifacts\":0"),
         "não pode imprimir o hardcoded antigo: {}",
@@ -528,11 +528,7 @@ fn test_binary_publish_banca_fake_s3_full_flow() {
     let objs = Arc::clone(&objects);
     let server = FakeServer::start(Arc::new(move |method, path, body| {
         // path = /{bucket}/{key...}
-        let key = path
-            .splitn(3, '/')
-            .nth(2)
-            .unwrap_or("")
-            .to_string();
+        let key = path.splitn(3, '/').nth(2).unwrap_or("").to_string();
         let mut map = objs.lock().unwrap();
         match method {
             "PUT" => {

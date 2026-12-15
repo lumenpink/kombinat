@@ -36,3 +36,12 @@ pub struct AppUpdateResponse {
     pub sha256: String,
     pub published_at: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ReconcileReport {
+    pub packages_scanned: usize,
+    pub dispatches_enqueued: usize,
+    #[serde(default)]
+    pub errors: Vec<String>,
+}

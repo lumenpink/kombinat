@@ -21,7 +21,7 @@ pub enum Commands {
     Status(StatusArgs),
 
     /// Dispara reconciliação imediata contra o Gossnab
-    Sync,
+    Sync(SyncArgs),
 
     /// Executa deploy de stack conteinerizada via SSH nos servidores
     Deploy(DeployArgs),
@@ -181,6 +181,14 @@ pub struct PublishBancaArgs {
     /// Executa purga do pacote na Gambi após espelhamento
     #[arg(long, default_value_t = true)]
     pub purge_gambi: bool,
+
+    /// URL base da forja Gambi (usada na purga do pacote de staging)
+    #[arg(long, env = "GAMBI_URL", default_value = "https://gambi.2lp.in")]
+    pub forge: String,
+
+    /// Proprietário/organização na forja
+    #[arg(long, env = "GAMBI_OWNER", default_value = "lumen")]
+    pub owner: String,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -218,6 +226,46 @@ pub struct StatusArgs {
     /// Formata saída como JSON estruturado
     #[arg(long, default_value_t = false)]
     pub json: bool,
+
+    /// URL base do Gossnab (senão: GOSSNAB_URL/GOSSNAB_SERVER ou https://gossnab.2lp.in)
+    #[arg(long = "gossnab-url", env = "GOSSNAB_URL")]
+    pub gossnab_url: Option<String>,
+}
+
+#[derive(Args, Debug, Clone, Default)]
+pub struct SyncArgs {
+    /// URL base do Gossnab (senão: GOSSNAB_URL/GOSSNAB_SERVER ou https://gossnab.2lp.in)
+    #[arg(long = "gossnab-url", env = "GOSSNAB_URL")]
+    pub gossnab_url: Option<String>,
+}
+
+/// Formata o relatório de status a partir dos artefatos pendentes **reais**
+/// retornados pelo Gossnab — nenhuma contagem presumida (ticket #54).
+pub fn format_status_report(
+    artifacts: &[crate::contracts::gossnab::StagingArtifact],
+    json: bool,
+) -> String {
+    if json {
+        let items: Vec<String> = artifacts
+            .iter()
+            .map(|a| serde_json::to_string(a).unwrap_or_default())
+            .collect();
+        format!(
+            "{{\"status\":\"ok\",\"pending_artifacts\":{},\"artifacts\":[{}]}}",
+            artifacts.len(),
+            items.join(",")
+        )
+    } else {
+        let mut out = String::from("★ [KOMBINAT] Status (via Gossnab):");
+        out.push_str(&format!("\n  Artefatos Pendentes: {}", artifacts.len()));
+        for a in artifacts {
+            out.push_str(&format!(
+                "\n    • {} @ {} ({})",
+                a.app, a.version, a.channel
+            ));
+        }
+        out
+    }
 }
 
 #[derive(Args, Debug, Clone)]
@@ -261,18 +309,42 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
 
     match cli.command {
         Some(Commands::Status(args)) => {
-            if args.json {
-                println!(r#"{{"status":"idle","stacks":[],"pending_artifacts":0}}"#);
-            } else {
-                println!("★ [KOMBINAT] Status:");
-                println!("  Modo: Executor CLI sob demanda");
-                println!("  Artefatos Pendentes: 0");
-                println!("  Servidores Conectados: obizero, obione, obitwo");
-            }
+            let url = crate::gossnab::resolve_gossnab_url(args.gossnab_url.as_deref());
+            let client = crate::gossnab::GossnabClient::new(url);
+            let artifacts = client.fetch_pending_artifacts().map_err(|e| {
+                format!(
+                    "Gossnab indisponível para status em '{}': {}",
+                    client.base_url(),
+                    e
+                )
+            })?;
+            println!("{}", format_status_report(&artifacts, args.json));
         }
-        Some(Commands::Sync) => {
-            println!("★ [KOMBINAT] Forçando rodada de reconciliação com Gossnab...");
-            println!("  0 artefatos pendentes. Sincronia concluída.");
+        Some(Commands::Sync(args)) => {
+            let url = crate::gossnab::resolve_gossnab_url(args.gossnab_url.as_deref());
+            let client = crate::gossnab::GossnabClient::new(url);
+            let report = client.trigger_reconcile().map_err(|e| {
+                format!(
+                    "Gossnab indisponível para sync em '{}': {}",
+                    client.base_url(),
+                    e
+                )
+            })?;
+            let artifacts = client.fetch_pending_artifacts().map_err(|e| {
+                format!(
+                    "Gossnab indisponível para sync em '{}': {}",
+                    client.base_url(),
+                    e
+                )
+            })?;
+            println!("★ [KOMBINAT] Reconciliação com o Gossnab executada:");
+            println!("  Pacotes varridos: {}", report.packages_scanned);
+            println!("  Despachos enfileirados: {}", report.dispatches_enqueued);
+            for err in &report.errors {
+                println!("  ⚠ Erro de reconciliação: {}", err);
+            }
+            println!("  Artefatos Pendentes: {}", artifacts.len());
+            println!("✓ Sincronia concluída.");
         }
         Some(Commands::Deploy(args)) => {
             let target_node = args.node.unwrap_or_else(|| "obione".to_string());
@@ -372,18 +444,84 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 "★ [KOMBINAT] Publicando binário '{}-{}' na Banca (R2)...",
                 args.app, args.version
             );
-            let key = crate::cd::banca::build_banca_object_key(
-                &args.app,
-                &args.channel,
-                &args.file.file_name().unwrap_or_default().to_string_lossy(),
-            );
+            let filename = args
+                .file
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            let key = crate::cd::banca::build_banca_object_key(&args.app, &args.channel, &filename);
             println!("  [1/4] Destino R2: {}", key);
-            println!("  [2/4] Upload do objeto e integridade SHA-256: OK");
-            println!("  [3/4] Sincronização do catálogo 'banca.json' e retenção estrita: OK");
-            if args.purge_gambi {
-                println!("  [4/4] Purga do pacote efêmero na Gambi: OK");
-            }
-            println!("✓ Publicação na Banca concluída.");
+
+            let cfg = crate::cd::banca::BancaConfig::from_env();
+            let mut store = crate::cd::banca::R2BancaStore::new(&cfg);
+            let gambi_token = std::env::var("GAMBI_2LP_IN_TOKEN")
+                .or_else(|_| std::env::var("GAMBI_TOKEN"))
+                .or_else(|_| std::env::var("FORGEJO_TOKEN"))
+                .unwrap_or_default();
+            let purge_forge = args.forge.clone();
+            let purge_owner = args.owner.clone();
+            let purge_app = args.app.clone();
+            let purge_version = args.version.clone();
+            let purge_filename = filename.clone();
+            let purge_fn = move || -> Result<bool, Box<dyn std::error::Error>> {
+                if gambi_token.is_empty() {
+                    return Ok(false);
+                }
+                crate::cd::banca::purge_gambi_staging(
+                    &purge_forge,
+                    &purge_owner,
+                    &purge_app,
+                    &purge_version,
+                    &purge_filename,
+                    &gambi_token,
+                )
+            };
+            let purge_ref: Option<&dyn Fn() -> Result<bool, Box<dyn std::error::Error>>> =
+                if args.purge_gambi {
+                    Some(&purge_fn)
+                } else {
+                    None
+                };
+
+            // Cada linha de etapa só é impressa pelo callback BancaStep,
+            // disparado depois que a operação correspondente termina (#54).
+            let report = crate::cd::banca::publish_binary_to_banca(
+                &mut store,
+                &args.file,
+                &args.app,
+                &args.version,
+                &args.channel,
+                &args.platform,
+                &cfg,
+                purge_ref,
+                &mut |step| match step {
+                    crate::cd::banca::BancaStep::Uploaded { sha256, .. } => {
+                        println!(
+                            "  [2/4] Upload do objeto e integridade SHA-256 {}: OK",
+                            sha256
+                        );
+                    }
+                    crate::cd::banca::BancaStep::ManifestSynced { purged_objects } => {
+                        println!(
+                            "  [3/4] Sincronização do catálogo 'banca.json' e retenção estrita ({} objeto(s) excedente(s) removido(s)): OK",
+                            purged_objects
+                        );
+                    }
+                    crate::cd::banca::BancaStep::GambiPurged => {
+                        println!("  [4/4] Purga do pacote efêmero na Gambi: OK");
+                    }
+                    crate::cd::banca::BancaStep::GambiPurgeSkipped => {
+                        println!(
+                            "  [4/4] Purga do pacote efêmero na Gambi pulada: token da Gambi ausente"
+                        );
+                    }
+                },
+            )?;
+            println!(
+                "✓ Publicação na Banca concluída: {} ({} bytes, SHA-256 {}).",
+                report.object_key, report.size_bytes, report.sha256
+            );
         }
         Some(Commands::Publish(PublishArgs {
             command: PublishCommands::Artifact(args),

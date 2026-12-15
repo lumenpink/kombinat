@@ -45,6 +45,22 @@ impl GossnabClient {
         Ok(artifacts)
     }
 
+    /// Dispara a reconciliação eventual no Gossnab e devolve o relatório real
+    /// (`POST /api/v1/convergence/reconcile`).
+    pub fn trigger_reconcile(&self) -> Result<crate::contracts::gossnab::ReconcileReport, String> {
+        let url = format!("{}/api/v1/convergence/reconcile", self.base_url);
+        let resp = ureq::post(&url)
+            .send_json(serde_json::json!({}))
+            .map_err(|e| format!("Falha ao disparar reconciliação em '{}': {}", url, e))?;
+
+        let report: crate::contracts::gossnab::ReconcileReport = resp
+            .into_body()
+            .read_json()
+            .map_err(|e| format!("Resposta inválida do Gossnab: {}", e))?;
+
+        Ok(report)
+    }
+
     pub fn gambi_package_url(
         forge_url: &str,
         owner: &str,
@@ -103,4 +119,29 @@ impl GossnabClient {
             ))
         }
     }
+}
+
+/// Resolve a URL base do Gossnab, nesta ordem: explícita, `GOSSNAB_URL`,
+/// `GOSSNAB_SERVER` e, por fim, o padrão do ecossistema. Valores vazios
+/// são ignorados e barras finais são removidas.
+pub fn resolve_gossnab_url_with(
+    explicit: Option<&str>,
+    env_url: Option<&str>,
+    env_server: Option<&str>,
+) -> String {
+    for value in [explicit, env_url, env_server].into_iter().flatten() {
+        let trimmed = value.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    "https://gossnab.2lp.in".to_string()
+}
+
+pub fn resolve_gossnab_url(explicit: Option<&str>) -> String {
+    resolve_gossnab_url_with(
+        explicit,
+        std::env::var("GOSSNAB_URL").ok().as_deref(),
+        std::env::var("GOSSNAB_SERVER").ok().as_deref(),
+    )
 }
