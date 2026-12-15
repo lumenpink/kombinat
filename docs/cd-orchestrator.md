@@ -181,3 +181,28 @@ Na Metanorma GOST v3.0:
 ### 13.2 Árvore de Decisão Técnica (Natasha)
 - **Por que purgar GOSTVER no Kombinat agora?** Para alinhar a raiz ao padrão hermético moderno já adotado no CCCP e no Gossnab, evitando divergências na auditoria automatizada do ecossistema.
 - **Resolução do Ticket #26:** Arquivo `GOSTVER` purgado da raiz, regras compiladas em `.gost/rules.toml` (24 checks ativos aprovados com 100%) e manifesto `.gost/delivery.toml` criado. Validado em `tests/hermetic_spec.rs`.
+
+## 14. Status, Sync e Publish Banca sem Saída de Fachada (Ticket #54)
+
+### 14.1 Regra geral
+Nenhum comando do `kn` imprime linha de sucesso de uma etapa que não executou. O stdout do Kombinat é capturado pelo Gossnab e gravado como log oficial do dispatch: sucesso falso no stdout vira registro falso. Etapa só é anunciada **depois** de concluída; etapa que falha interrompe o comando com erro explícito e saída não-zero.
+
+### 14.2 `kn status` e `kn sync` consultam o Gossnab de verdade
+1. **Fonte:** `GossnabClient` contra a URL resolvida por `--gossnab-url`, `GOSSNAB_URL`/`GOSSNAB_SERVER` ou o padrão `https://gossnab.2lp.in`.
+2. **`kn status`** lê `GET /api/v1/artifacts/pending-cd` e reporta exatamente o que voltou (contagem e lista `app @ version (canal)`), em texto ou `--json`. Nada de contagem fixa nem de servidores "conectados" presumidos.
+3. **`kn sync`** dispara a reconciliação real no Gossnab (`POST /api/v1/convergence/reconcile`), reporta `packages_scanned`, `dispatches_enqueued` e `errors` retornados, e em seguida lê os pendentes reais. A linha de conclusão só sai com os números reais.
+4. **Gossnab indisponível:** erro explícito nomeando a URL e saída não-zero — pausa visível, coerente com a postura do ticket #52 (sem despacho e sem fingir sincronia quando o Gossnab está fora).
+
+### 14.3 `kn publish banca` executa o fluxo real da Banca
+Orquestração em `publish_binary_to_banca` (`src/cd/banca.rs`), com o armazenamento atrás da porta `BancaStore` (produção: R2 via SigV4 em `src/cd/r2.rs`; testes: fake em memória):
+1. Lê o arquivo local e calcula o SHA-256 real.
+2. Upload do objeto para a chave canônica `build_banca_object_key(app, canal, arquivo)` — etapa `[2/4]` só é impressa após o `PUT` confirmado.
+3. Lê o manifesto `banca-artifacts/banca.json` do bucket (ou cria um vazio), faz `upsert` da entrada (versão, plataforma, URL, SHA-256, tamanho, data), aplica a retenção do canal (`max_stable`/`max_nightly`) deletando os objetos excedentes e regrava o manifesto — etapa `[3/4]` só após a gravação.
+4. Purga na Gambi (`purge_gambi_staging`) somente quando pedida (`--purge-gambi`) **e** houver token (`GAMBI_2LP_IN_TOKEN`/`GAMBI_TOKEN`/`FORGEJO_TOKEN`): sem token, a purga é reportada como **pulada**, nunca como `OK` — etapa `[4/4]`.
+5. Cada etapa concluída é sinalizada por callback (`BancaStep`) no momento em que termina; é esse callback que imprime no CLI. Se o upload falhar, nenhum evento posterior existe e o comando sai não-zero sem nenhuma linha de OK das etapas seguintes.
+
+### 14.4 Árvore de Decisão Técnica (Natasha)
+- **Por que a porta `BancaStore` e não chamar o R2 direto no CLI?** Para o aceite ser executável sem rede nem credenciais: a mesma orquestração roda contra o R2 real e contra um fake em memória que registra as operações, provando que cada linha de OK corresponde a uma operação de verdade (fakes em memória em vez de mocks pesados, GOST-27).
+- **Por que o `sync` dispara a reconciliação no Gossnab e não reconcilia localmente?** A reconciliação compara pacotes da forja com o histórico de dispatches, que é estado do Gossnab (SSOT). Reconciliar no `kn` duplicaria a fonte da verdade.
+- **Alternativa descartada:** manter `status`/`sync` locais "informativos" com números estimados. Descartado: estimativa impressa como fato foi a causa deste ticket.
+- **Resolução do Ticket #54:** `status`/`sync` reais via `GossnabClient` (+ `trigger_reconcile`), `publish banca` executando `publish_binary_to_banca` com eventos por etapa, e testes de regressão com fakes de Gossnab e de storage em `tests/no_facade_spec.rs`.
