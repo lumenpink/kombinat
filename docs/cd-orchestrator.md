@@ -219,3 +219,16 @@ Orquestração em `publish_binary_to_banca` (`src/cd/banca.rs`), com o armazenam
 - **Por que consultar o despacho em vez de confiar no chamador?** Para invocação manual ou agendada não virar publish sem checks verdes; a consulta é barata e a API já existia.
 - **Alternativa descartada:** clone raso da branch padrão. O SHA despachado pode não ser a ponta da branch; clone completo garante o objeto.
 - **Resolução do Ticket #58:** módulo `src/cd/crate_publish.rs` com guarda, checkout e publish atrás de executor injetável; testes em `tests/crate_publish_spec.rs` com repo local de verdade e executor falso que observa o `HEAD` no instante do publish.
+
+## 16. Redistribuição de Artefatos das Releases do GitHub (Ticket #59)
+
+### 16.1 Contrato e Fluxo
+1. **Comando:** `kn redistribute --repo <dono>/<nome> --channel <dev|stable> [--version <v>] [--dir <projeto>] [--ledger <arquivo>] [--pratilera-dir <dir>]`.
+2. **Fonte:** releases públicas do GitHub, sem autenticação (formato canônico do perfil Kollontai §5.5) — estável é a release da tag `v<versão>`; dev é a prerelease rolante de tag `dev`.
+3. **Destinos pelo `delivery.toml`:** `.apk` → Pratilera (`publish_apk`, regenerando o `packages.json`) quando há `[mobile]`; artefato com plataforma declarada em `[binaries].platforms` → Banca (`publish_binary_to_banca`, canal `stable`/`nightly`). Versão: no estável, a da tag; no dev, extraída do nome canônico do artefato.
+4. **Idempotência:** livro-razão JSON (`<dir>/.kombinat-delivered.json` por padrão) por (app, versão, SHA-256 do artefato) — reprocessar não duplica entrega; mesma versão com bytes novos é artefato novo e é entregue.
+
+### 16.2 Árvore de Decisão Técnica (Natasha)
+- **Por que livro-razão próprio e não só a idempotência dos destinos?** O critério é por versão **+ SHA**: a Banca faz upsert por app/versão e aceitaria o reenvio silenciosamente; o livro torna a não-duplicação observável e cobre a Pratilera com a mesma regra.
+- **Alternativa descartada:** frente nova dentro do `kn delivery`. A fonte GitHub é externa e por repo/canal; o `delivery` opera o staging local da Gambi. Os destinos, sim, são os mesmos e são reusados pelas funções existentes.
+- **Resolução do Ticket #59:** módulo `src/cd/github_artifacts.rs` (parse/seleção/plano puros, executor com fetcher e destinos injetáveis); testes em `tests/github_artifacts_spec.rs`.

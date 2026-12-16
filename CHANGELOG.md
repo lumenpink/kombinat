@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **cd:** `kn redistribute --repo <dono>/<nome> --channel <dev|stable>` — busca artefatos compilados nas releases públicas do GitHub (estável na tag, dev na prerelease rolante) e redistribui pra Banca e pra Pratilera pelos destinos do `delivery.toml`, com idempotência por versão + SHA-256 (closes #59 - ph9)
 - **cd:** `kn publish crate --repo <dono>/<nome> --sha <sha>` — publish da dev no registro Cargo da Gambi sob despacho do Gossnab: guarda de despacho vivo, checkout exato do SHA e `cargo publish --no-verify`; sem despacho, sem publish (closes #58 - ph9)
 
 ### Fixed
