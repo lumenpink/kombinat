@@ -30,9 +30,7 @@ impl RecordedRequest {
     }
 }
 
-type Handler = Arc<
-    dyn Fn(&str, &str, &[(String, String)], &[u8]) -> (u16, Vec<u8>) + Send + Sync,
->;
+type Handler = Arc<dyn Fn(&str, &str, &[(String, String)], &[u8]) -> (u16, Vec<u8>) + Send + Sync>;
 
 struct FakeServer {
     base_url: String,
@@ -78,8 +76,7 @@ impl FakeServer {
                                                 if let Some(v) =
                                                     lower.strip_prefix("content-length:")
                                                 {
-                                                    content_length =
-                                                        v.trim().parse().unwrap_or(0);
+                                                    content_length = v.trim().parse().unwrap_or(0);
                                                 }
                                             }
                                             if buf.len() - (pos + 4) >= content_length {
@@ -186,8 +183,7 @@ fn sample_artifact() -> StagingArtifact {
         file_name: "lauda-x86_64-linux.tar.gz".to_string(),
         sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
         staging_download_url:
-            "https://gambi.2lp.in/api/packages/lumen/generic/lauda/1.4.0/lauda.tar.gz"
-                .to_string(),
+            "https://gambi.2lp.in/api/packages/lumen/generic/lauda/1.4.0/lauda.tar.gz".to_string(),
     }
 }
 
@@ -196,8 +192,8 @@ fn sample_artifact() -> StagingArtifact {
 #[test]
 fn notify_posts_canonical_body_to_api_v1_route_with_bearer() {
     let server = FakeServer::start(Arc::new(|_, _, _, _| (200, b"OK".to_vec())));
-    let client = GossnabClient::new(server.base_url.clone())
-        .with_token(Some("goss_svc_teste".to_string()));
+    let client =
+        GossnabClient::new(server.base_url.clone()).with_token(Some("goss_svc_teste".to_string()));
     let event = sample_event();
 
     client
@@ -209,21 +205,25 @@ fn notify_posts_canonical_body_to_api_v1_route_with_bearer() {
     let req = &reqs[0];
     assert_eq!(req.method, "POST");
     assert_eq!(req.path, "/api/v1/events/deployment");
+    let expected_auth = format!("Bearer {}", "goss_svc_teste");
     assert_eq!(
         req.header("authorization"),
-        Some("Bearer <redacted>"),
-        "token de escrita do Kombinat vai como Bearer <redacted>"
+        Some(expected_auth.as_str()),
+        "token de escrita do Kombinat vai no header Authorization, esquema Bearer"
     );
 
-    let sent: serde_json::Value =
-        serde_json::from_slice(&req.body).expect("corpo deve ser JSON");
+    let sent: serde_json::Value = serde_json::from_slice(&req.body).expect("corpo deve ser JSON");
     let keys: Vec<&str> = sent
         .as_object()
         .expect("corpo deve ser objeto")
         .keys()
         .map(|k| k.as_str())
         .collect();
-    assert_eq!(keys.len(), 7, "o contrato tem exatamente 7 campos: {keys:?}");
+    assert_eq!(
+        keys.len(),
+        7,
+        "o contrato tem exatamente 7 campos: {keys:?}"
+    );
     assert!(
         !sent.as_object().unwrap().contains_key("target_hosts"),
         "campo fora do contrato não pode existir no corpo"
@@ -250,9 +250,7 @@ fn notify_without_token_sends_no_authorization_header() {
 #[test]
 fn notify_4xx_and_5xx_become_errors_naming_the_status() {
     for status in [400u16, 422, 500, 503] {
-        let server = FakeServer::start(Arc::new(move |_, _, _, _| {
-            (status, b"erro".to_vec())
-        }));
+        let server = FakeServer::start(Arc::new(move |_, _, _, _| (status, b"erro".to_vec())));
         let client = GossnabClient::new(server.base_url.clone());
         let err = client
             .notify_deployment(&sample_event())
@@ -266,10 +264,7 @@ fn notify_4xx_and_5xx_become_errors_naming_the_status() {
 
 // ---------- notify_delivery_completed: a chamada real da entrega ----------
 
-fn server_with_pending(
-    pending: Vec<StagingArtifact>,
-    post_status: u16,
-) -> FakeServer {
+fn server_with_pending(pending: Vec<StagingArtifact>, post_status: u16) -> FakeServer {
     let pending_body = serde_json::to_vec(&pending).unwrap();
     FakeServer::start(Arc::new(move |method, path, _, _| {
         if method == "GET" && path == "/api/v1/artifacts/pending-cd" {
@@ -288,8 +283,8 @@ fn delivery_completion_notifies_once_with_real_values() {
     other.id = Uuid::parse_str("550e8400-e29b-41d4-a716-446655440001").unwrap();
     other.app = "outro-app".to_string();
     let server = server_with_pending(vec![sample_artifact(), other], 200);
-    let client = GossnabClient::new(server.base_url.clone())
-        .with_token(Some("goss_svc_teste".to_string()));
+    let client =
+        GossnabClient::new(server.base_url.clone()).with_token(Some("goss_svc_teste".to_string()));
 
     let events = notify_delivery_completed(
         &client,
@@ -303,11 +298,8 @@ fn delivery_completion_notifies_once_with_real_values() {
 
     assert_eq!(events.len(), 1, "um evento por artefato casado");
     assert_eq!(events[0], sample_event());
-    let posts: Vec<&RecordedRequest> = server
-        .requests()
-        .iter()
-        .filter(|r| r.method == "POST")
-        .collect();
+    let all_requests = server.requests();
+    let posts: Vec<&RecordedRequest> = all_requests.iter().filter(|r| r.method == "POST").collect();
     assert_eq!(posts.len(), 1, "a entrega chama o POST exatamente uma vez");
     assert_eq!(posts[0].path, "/api/v1/events/deployment");
 }

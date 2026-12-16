@@ -16,13 +16,13 @@ Par do lumen/gossnab#82 (contrato único versionado do evento de deployment), pa
   - *Alternativa descartada:* avisar e sair com código 0.
   - *Motivo:* o critério do ticket é explícito (erro visível no stdout **e** no código de saída, nunca silêncio); com saída 0 o Gossnab marcaria o despacho como sucesso enquanto a SSOT dele ainda lista o artefato em `pending-cd` — a divergência exata que este ticket existe para matar. Com saída não-zero, o artefato permanece pendente e a reconciliação/retry do Gossnab reexecuta a entrega e a notificação.
 - **Decisão: `staging_purged` e `nodes_updated` são os valores reais da execução.** `staging_purged = true` somente se alguma frente purgou de fato o pacote de staging nesta execução (binaries com `purge_gambi = true`, cuja purga roda dentro da entrega; ou site remoto, cuja purga roda ao fim do fluxo). `nodes_updated` lista o nó da frente `services` quando o deploy SSH conclui com sucesso; frentes de Banca/Pratilera/Pages não atualizam nó nenhum e a lista vai vazia — nada de inventar nó.
-- **Decisão: token de escrita com prefixo `goss_svc_`, via env `GOSSNAB_TOKEN`.** Pelo contrato do lumen/tulipa-infra#142, o Caddy do obizero só deixa `POST /api/v1/events/deployment` passar sem sessão Authelia com `Authorization: Bearer <redacted>`; o cliente envia o header quando o token está configurado (`GossnabClient::with_token`). Sem token, a chamada segue sem header (ambientes internos/tailnet) — a spec registra, não esconde.
+- **Decisão: token de escrita com prefixo `goss_svc_`, via env `GOSSNAB_TOKEN`.** Pelo contrato do lumen/tulipa-infra#142, o Caddy do obizero só deixa `POST /api/v1/events/deployment` passar sem sessão Authelia com o header `Authorization` (esquema Bearer) carregando token com esse prefixo; o cliente envia o header quando o token está configurado (`GossnabClient::with_token`). Sem token, a chamada segue sem header (ambientes internos/tailnet) — a spec registra, não esconde.
 
 ### 3. Desenho
 - `src/gossnab.rs`:
   - `pub use crate::contracts::gossnab::DeploymentEvent;` (a struct local é removida).
   - `GossnabClient` ganha `token: Option<String>` e `with_token(Option<String>) -> Self` (token vazio = ausente).
-  - `notify_deployment(&self, event: &DeploymentEvent) -> Result<(), String>`: `POST {base}/api/v1/events/deployment` com o corpo JSON do contrato; header `Authorization: Bearer <redacted> quando há token; erro nomeia a URL e o status HTTP devolvido (4xx/5xx inclusive).
+  - `notify_deployment(&self, event: &DeploymentEvent) -> Result<(), String>`: `POST {base}/api/v1/events/deployment` com o corpo JSON do contrato; header `Authorization` (esquema Bearer, token `goss_svc_*`) quando há token; erro nomeia a URL e o status HTTP devolvido (4xx/5xx inclusive).
 - `src/cd/dispatch.rs`:
   - `pub fn notify_delivery_completed(client: &GossnabClient, app: &str, version: &str, channel: &str, staging_purged: bool, nodes_updated: Vec<String>) -> Result<Vec<DeploymentEvent>, String>`: consulta os pendentes, filtra por app+versão+canal; nenhum casamento → `Err` explícito; para cada artefato casado, monta o evento com `create_deployment_event(artifact, "success", staging_purged, nodes)` e chama `notify_deployment`; qualquer falha de POST interrompe e devolve `Err` com o contexto. Devolve os eventos enviados.
 - `src/cli.rs` (`Commands::Delivery`):
@@ -32,7 +32,7 @@ Par do lumen/gossnab#82 (contrato único versionado do evento de deployment), pa
 
 ### 4. Critérios de Aceite
 - [ ] Teste de contrato: o JSON emitido pelo cliente desserializa na struct canônica (`contracts::gossnab::DeploymentEvent`, `deny_unknown_fields`) e é idêntico em campos ao do snapshot — nenhum campo fora do contrato.
-- [ ] Teste com servidor fake: a entrega chama `POST /api/v1/events/deployment` uma vez por artefato casado, com o corpo canônico e o header `Authorization: Bearer <redacted> quando o token está configurado.
+- [ ] Teste com servidor fake: a entrega chama `POST /api/v1/events/deployment` uma vez por artefato casado, com o corpo canônico e o header `Authorization` (esquema Bearer) quando o token está configurado.
 - [ ] 4xx e 5xx do Gossnab viram `Err` nomeando o status; nenhum artefato pendente casando vira `Err` explícito — nunca silêncio, nunca sucesso fingido.
 - [ ] Regressão de fonte: `src/gossnab.rs` não contém `target_hosts` nem monta `/events/deployment` sem `/api/v1`; `src/cli.rs` chama a notificação no fluxo do `Delivery`.
 - [ ] Suíte verde; ciclo via cccp, laudo ph9.

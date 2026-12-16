@@ -250,7 +250,7 @@ Orquestração em `publish_binary_to_banca` (`src/cd/banca.rs`), com o armazenam
 
 ### 18.1 Contrato e fluxo
 1. **Uma struct só:** o evento de deployment é `contracts::gossnab::DeploymentEvent` (`artifact_id`, `app`, `version`, `channel`, `status`, `staging_purged`, `nodes_updated`, com `deny_unknown_fields`), idêntica ao snapshot `docs/external/gossnab.yaml` e ao OpenAPI do Gossnab (par: lumen/gossnab#82). A struct divergente que vivia em `src/gossnab.rs` (com `target_hosts`) foi removida.
-2. **Rota real:** `POST {base}/api/v1/events/deployment`. Com token de escrita configurado (env `GOSSNAB_TOKEN`), vai o header `Authorization: Bearer <redacted>` — é o que o proxy do obizero (lumen/tulipa-infra#142) exige para a rota passar sem sessão interativa.
+2. **Rota real:** `POST {base}/api/v1/events/deployment`. Com token de escrita configurado (env `GOSSNAB_TOKEN`), vai o header `Authorization` (esquema Bearer, token com prefixo `goss_svc_`) — é o que o proxy do obizero (lumen/tulipa-infra#142) exige para a rota passar sem sessão interativa.
 3. **Chamada ao fim da entrega remota:** no `kn delivery --app …` (o fluxo que o Gossnab despacha), concluídas as frentes e a purga de staging, o Kombinat resolve os artefatos pendentes (`GET /api/v1/artifacts/pending-cd`), casa por app+versão+canal e emite um evento por artefato, com `staging_purged` e `nodes_updated` reais da execução. É o handler desse evento, no Gossnab, que remove o artefato de `pending-cd` e registra o deployment.
 4. **Falha nunca é silêncio:** Gossnab fora, 4xx/5xx ou nenhum artefato casando imprime `✗ Falha ao notificar o Gossnab…` com a causa e o `kn` sai com código não-zero — a entrega já feita não é revertida, mas também não é declarada concluída na SSOT sem o evento.
 
