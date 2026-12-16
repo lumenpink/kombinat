@@ -1,6 +1,7 @@
 pub mod artifacts;
 pub mod banca;
 pub mod cascade;
+pub mod crate_publish;
 pub mod delivery;
 pub mod dispatch;
 pub mod pages;
