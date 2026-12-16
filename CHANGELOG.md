@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **cd:** `kn publish crate --repo <dono>/<nome> --sha <sha>` — publish da dev no registro Cargo da Gambi sob despacho do Gossnab: guarda de despacho vivo, checkout exato do SHA e `cargo publish --no-verify`; sem despacho, sem publish (closes #58 - ph9)
 
 ### Fixed
+- **gossnab-client:** `notify_deployment` no contrato canônico do Gossnab (struct única de `contracts`, rota `POST /api/v1/events/deployment`, token de escrita `goss_svc_`) e chamado ao fim de cada entrega remota do `kn delivery`, resolvendo os artefatos por `pending-cd` — o Gossnab agora registra a entrega e limpa o pendente; falha ao notificar é erro visível com saída não-zero (closes #53)
 - **cli:** `kn status` e `kn sync` reais consultando o Gossnab (sem hardcoded `idle/0`; Gossnab fora gera erro explícito e saída não-zero) e `kn publish banca` executando o fluxo real da Banca (upload R2, SHA-256, manifesto `banca.json`, retenção e purga reportada honestamente), com cada etapa impressa somente após a operação correspondente (closes #54)
 
 ### Removed
