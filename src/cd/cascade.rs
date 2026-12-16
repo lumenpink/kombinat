@@ -522,7 +522,7 @@ impl ForgejoBumpForge {
         Self {
             forge_url: forge_url.trim_end_matches('/').to_string(),
             owner: owner.to_string(),
-            token: token.to_string()
+            token: token.to_string(),
         }
     }
 
@@ -557,7 +557,8 @@ impl ForgejoBumpForge {
         if text.trim().is_empty() {
             return Ok(serde_json::Value::Null);
         }
-        serde_json::from_str(&text).map_err(|e| format!("Resposta inválida de POST {}: {}", path, e))
+        serde_json::from_str(&text)
+            .map_err(|e| format!("Resposta inválida de POST {}: {}", path, e))
     }
 
     fn repo_path(&self, repo: &str) -> String {
@@ -576,14 +577,14 @@ impl BumpForge for ForgejoBumpForge {
         // Reuso idempotente: PR aberto da mesma branch já é o bump.
         let list_path = format!("{}/pulls?state=open&limit=50", self.repo_path(repo));
         if let Ok(list) = self.get_json(&list_path) {
-            if let Some(items) = list.as_array() {
-                for item in items {
-                    if item["head"]["ref"].as_str() == Some(head_branch) {
-                        if let Some(info) = parse_pr_info(item) {
-                            return Ok(info);
-                        }
-                    }
-                }
+            let reused = list.as_array().and_then(|items| {
+                items
+                    .iter()
+                    .filter(|item| item["head"]["ref"].as_str() == Some(head_branch))
+                    .find_map(parse_pr_info)
+            });
+            if let Some(info) = reused {
+                return Ok(info);
             }
         }
         let create_path = format!("{}/pulls", self.repo_path(repo));
@@ -799,10 +800,8 @@ where
         ));
     }
 
-    let body = format!(
-        "Bump automático da cascata do Kombinat (kombinat#60).\n\nO portão deste bump é a CI deste PR: o merge é executado pela forja, via API, somente com o verde lido no run — sem verificação por compilação local e sem push direto na main."
-    );
-    let pr = forge.create_or_find_pr(repo, &branch, commit_msg, &body)?;
+    let body = "Bump automático da cascata do Kombinat (kombinat#60).\n\nO portão deste bump é a CI deste PR: o merge é executado pela forja, via API, somente com o verde lido no run — sem verificação por compilação local e sem push direto na main.";
+    let pr = forge.create_or_find_pr(repo, &branch, commit_msg, body)?;
     await_ci_and_merge(forge, repo, &pr, max_attempts, sleeper)
 }
 
@@ -837,15 +836,7 @@ where
         std::thread::sleep(std::time::Duration::from_secs(interval_secs));
     };
     clone_commit_and_open_pr_with_url(
-        &clone_url,
-        repo,
-        package,
-        version,
-        commit_msg,
-        dry_run,
-        &forge,
-        attempts,
-        &sleeper,
+        &clone_url, repo, package, version, commit_msg, dry_run, &forge, attempts, &sleeper,
         mutator,
     )
 }
@@ -1435,7 +1426,10 @@ pub fn execute_cascade(
                         );
                     }
                     Err(e) => {
-                        eprintln!("  ⚠ [CASCADE] Bump GOST de '{}' adiado/ignorado: {}", repo, e);
+                        eprintln!(
+                            "  ⚠ [CASCADE] Bump GOST de '{}' adiado/ignorado: {}",
+                            repo, e
+                        );
                     }
                 }
             }

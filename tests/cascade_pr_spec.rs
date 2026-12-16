@@ -6,8 +6,8 @@
 //! nenhum push direto na main.
 
 use kombinat::cd::cascade::{
-    await_ci_and_merge, bump_branch_name, clone_commit_and_open_pr_with_url,
-    parse_combined_status, parse_pr_info, BumpForge, BumpOutcome, CombinedStatus, PrInfo,
+    BumpForge, BumpOutcome, CombinedStatus, PrInfo, await_ci_and_merge, bump_branch_name,
+    clone_commit_and_open_pr_with_url, parse_combined_status, parse_pr_info,
 };
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -114,7 +114,11 @@ fn pending_then_green_waits_and_merges() {
     .expect("fluxo com espera");
     assert!(matches!(outcome, BumpOutcome::Merged { pr: 7 }));
     assert_eq!(*forge.status_queries.borrow(), 3);
-    assert_eq!(*sleeps.borrow(), 2, "dorme entre consultas, não em loop seco");
+    assert_eq!(
+        *sleeps.borrow(),
+        2,
+        "dorme entre consultas, não em loop seco"
+    );
 }
 
 #[test]
@@ -139,7 +143,11 @@ fn pending_forever_exhausts_the_budget_without_merging() {
     let forge = FakeForge::with_statuses(vec![]);
     let outcome = await_ci_and_merge(&forge, "repo", &pr(), 3, &|| {}).expect("fluxo pendente");
     assert!(matches!(outcome, BumpOutcome::Pending { pr: 7 }));
-    assert_eq!(*forge.status_queries.borrow(), 3, "orçamento de tentativas respeitado");
+    assert_eq!(
+        *forge.status_queries.borrow(),
+        3,
+        "orçamento de tentativas respeitado"
+    );
     assert_eq!(*forge.merge_calls.borrow(), 0);
 }
 
@@ -209,7 +217,15 @@ fn fixture_remote() -> (tempfile::TempDir, String, String) {
     git(&work, &["commit", "-m", "base"]);
     let main_sha = git(&work, &["rev-parse", "HEAD"]);
     let bare = dir.path().join("remote.git");
-    git(dir.path(), &["clone", "--bare", work.to_str().unwrap(), bare.to_str().unwrap()]);
+    git(
+        dir.path(),
+        &[
+            "clone",
+            "--bare",
+            work.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
     (dir, bare.to_string_lossy().to_string(), main_sha)
 }
 
@@ -331,7 +347,11 @@ fn dry_run_reports_without_pushing_or_pr() {
     let bare = Path::new(&remote);
     assert_eq!(git(bare, &["rev-parse", "main"]), main_sha);
     let branches = git(bare, &["branch", "--list", "cascade/*"]);
-    assert!(branches.is_empty(), "dry-run não empurra branch: {}", branches);
+    assert!(
+        branches.is_empty(),
+        "dry-run não empurra branch: {}",
+        branches
+    );
     assert!(forge.created.borrow().is_empty());
 }
 
@@ -364,7 +384,18 @@ fn red_ci_end_to_end_leaves_pr_branch_and_main_untouched() {
     assert_eq!(*forge.merge_calls.borrow(), 0);
     let bare = Path::new(&remote);
     // A branch do bump existe (o PR está aberto na forja), a main não se moveu.
-    assert!(git(bare, &["rev-parse", "--verify", "refs/heads/cascade/bump-cccp-3.2.2"]).len() == 40);
+    assert!(
+        git(
+            bare,
+            &[
+                "rev-parse",
+                "--verify",
+                "refs/heads/cascade/bump-cccp-3.2.2"
+            ]
+        )
+        .len()
+            == 40
+    );
     assert_eq!(git(bare, &["rev-parse", "main"]), main_sha);
 }
 

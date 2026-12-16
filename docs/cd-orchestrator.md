@@ -232,3 +232,16 @@ Orquestração em `publish_binary_to_banca` (`src/cd/banca.rs`), com o armazenam
 - **Por que livro-razão próprio e não só a idempotência dos destinos?** O critério é por versão **+ SHA**: a Banca faz upsert por app/versão e aceitaria o reenvio silenciosamente; o livro torna a não-duplicação observável e cobre a Pratilera com a mesma regra.
 - **Alternativa descartada:** frente nova dentro do `kn delivery`. A fonte GitHub é externa e por repo/canal; o `delivery` opera o staging local da Gambi. Os destinos, sim, são os mesmos e são reusados pelas funções existentes.
 - **Resolução do Ticket #59:** módulo `src/cd/github_artifacts.rs` (parse/seleção/plano puros, executor com fetcher e destinos injetáveis); testes em `tests/github_artifacts_spec.rs`.
+
+## 17. Cascata sem Verificação Local: o Portão é a CI do PR (Ticket #60)
+
+### 17.1 Fluxo novo do bump
+1. **Sem compilação local de verificação:** o caminho do bump (Cargo e GOST) não roda nenhuma pré-validação por compilação — o `cargo update` permanece porque produz o `Cargo.lock` que o PR carrega, e ele não compila nada.
+2. **Branch + PR:** o bump é commitado na branch `cascade/bump-<pacote>-<versão>`, empurrada pra forja, e vira um PR contra a `main` aberto via API (reexecução reusa o PR aberto da mesma branch). Push direto na main não existe mais no caminho — merge é ato exclusivo da forja.
+3. **Verde lido no run:** o Kombinat acompanha o status combinado do commit do PR (`GET /commits/{sha}/status`) com orçamento de espera (`KOMBINAT_CASCADE_CI_ATTEMPTS`, padrão 40; `KOMBINAT_CASCADE_CI_INTERVAL_SECS`, padrão 30) e só então dispara o merge via API, relendo o PR para confirmar — o estado da forja é a verdade.
+4. **Vermelho visível:** CI vermelha não mergeia, não retenta em loop e o resultado é reportado com o PR e os contextos/URLs do run; o PR fica aberto na forja para correção. Espera esgotada sem veredito também é reportada, com o PR aberto.
+
+### 17.2 Árvore de Decisão Técnica (Natasha)
+- **Por que o portão mudou de lugar em vez de somar os dois?** A verificação local era a versão fraca (só compilação) do que a CI do PR faz completo (fmt, clippy, suíte); manter os dois pagava a compilação duas vezes pelo sinal pior e mantinha compilação de rotina nos obis.
+- **Alternativa descartada:** remover só a verificação e manter o push na main. Sem PR não há onde o portão morar, e o push direto seguiria ferindo o merge exclusivo da forja.
+- **Resolução do Ticket #60:** porta `BumpForge` em `src/cd/cascade.rs` (produção `ForgejoBumpForge`), `BumpOutcome` tipado nos dois caminhos da cascata e regressão de fonte garantindo a ausência da verificação local e do push na main; testes em `tests/cascade_pr_spec.rs`.
