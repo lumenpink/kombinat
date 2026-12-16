@@ -6,11 +6,11 @@
 //! acontece sem despacho correspondente do Gossnab.
 
 use kombinat::cd::crate_publish::{
-    checkout_exact_sha, dispatch_authorizes, parse_dispatches_json, parse_repo_full_name,
-    publish_dev_crate, validate_sha, CratePublishRequest, DispatchView,
+    CratePublishRequest, DispatchView, checkout_exact_sha, dispatch_authorizes,
+    parse_dispatches_json, parse_repo_full_name, publish_dev_crate, validate_sha,
 };
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tempfile::tempdir;
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -87,18 +87,42 @@ fn repo_full_name_and_sha_validation() {
 fn dispatch_authorization_is_exact_and_live() {
     let sha = "0123456789abcdef0123456789abcdef01234567";
     // Despacho vivo (pending/running) do par exato autoriza.
-    assert!(dispatch_authorizes(&[dispatch("cccp", sha, "pending")], "cccp", sha));
-    assert!(dispatch_authorizes(&[dispatch("cccp", sha, "running")], "cccp", sha));
-    // Status encerrado não é o despacho vivo que disparou a execução.
-    assert!(!dispatch_authorizes(&[dispatch("cccp", sha, "success")], "cccp", sha));
-    assert!(!dispatch_authorizes(&[dispatch("cccp", sha, "failed")], "cccp", sha));
-    // SHA, app ou kind diversos não autorizam.
-    assert!(!dispatch_authorizes(
-        &[dispatch("cccp", "ffffffffffffffffffffffffffffffffffffffff", "pending")],
+    assert!(dispatch_authorizes(
+        &[dispatch("cccp", sha, "pending")],
         "cccp",
         sha
     ));
-    assert!(!dispatch_authorizes(&[dispatch("outro", sha, "pending")], "cccp", sha));
+    assert!(dispatch_authorizes(
+        &[dispatch("cccp", sha, "running")],
+        "cccp",
+        sha
+    ));
+    // Status encerrado não é o despacho vivo que disparou a execução.
+    assert!(!dispatch_authorizes(
+        &[dispatch("cccp", sha, "success")],
+        "cccp",
+        sha
+    ));
+    assert!(!dispatch_authorizes(
+        &[dispatch("cccp", sha, "failed")],
+        "cccp",
+        sha
+    ));
+    // SHA, app ou kind diversos não autorizam.
+    assert!(!dispatch_authorizes(
+        &[dispatch(
+            "cccp",
+            "ffffffffffffffffffffffffffffffffffffffff",
+            "pending"
+        )],
+        "cccp",
+        sha
+    ));
+    assert!(!dispatch_authorizes(
+        &[dispatch("outro", sha, "pending")],
+        "cccp",
+        sha
+    ));
     let mut cd = dispatch("cccp", sha, "pending");
     cd.kind = "cd".to_string();
     assert!(!dispatch_authorizes(&[cd], "cccp", sha));
@@ -286,9 +310,7 @@ fn clone_url_and_manifest_edges() {
     // Manifesto virtual de workspace não é crate publicável.
     assert!(manifest_package("[workspace]\nmembers = []\n").is_err());
     // Versão herdada do workspace não é string no manifesto da crate.
-    assert!(
-        manifest_package("[package]\nname = \"x\"\nversion.workspace = true\n").is_err()
-    );
+    assert!(manifest_package("[package]\nname = \"x\"\nversion.workspace = true\n").is_err());
 }
 
 #[test]
@@ -334,5 +356,8 @@ fn publish_with_dispatch_but_unknown_sha_fails_before_running() {
     let err = publish_dev_crate(&req, &dispatches, &runner)
         .expect_err("SHA fora do repo falha sem publicar");
     assert!(!err.is_empty());
-    assert!(!*ran.borrow(), "o executor nunca é invocado com SHA inválido");
+    assert!(
+        !*ran.borrow(),
+        "o executor nunca é invocado com SHA inválido"
+    );
 }

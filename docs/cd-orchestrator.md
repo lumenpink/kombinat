@@ -206,3 +206,16 @@ Orquestração em `publish_binary_to_banca` (`src/cd/banca.rs`), com o armazenam
 - **Por que o `sync` dispara a reconciliação no Gossnab e não reconcilia localmente?** A reconciliação compara pacotes da forja com o histórico de dispatches, que é estado do Gossnab (SSOT). Reconciliar no `kn` duplicaria a fonte da verdade.
 - **Alternativa descartada:** manter `status`/`sync` locais "informativos" com números estimados. Descartado: estimativa impressa como fato foi a causa deste ticket.
 - **Resolução do Ticket #54:** `status`/`sync` reais via `GossnabClient` (+ `trigger_reconcile`), `publish banca` executando `publish_binary_to_banca` com eventos por etapa, e testes de regressão com fakes de Gossnab e de storage em `tests/no_facade_spec.rs`.
+
+## 15. Publish da Dev sob Despacho do Gossnab (Ticket #58)
+
+### 15.1 Contrato e Fluxo
+1. **Subcomando:** `kn publish crate --repo <dono>/<nome> --sha <sha40> [--forge <url>] [--gossnab-url <url>]` — exatamente os argumentos que o despacho do gossnab#94 emite.
+2. **Guarda de despacho:** antes de qualquer efeito, o Kombinat consulta `GET <gossnab>/api/v1/dispatches?app=<nome>&kind=publish-dev` e só prossegue com um despacho vivo (`pending`/`running`) de `version` igual ao SHA pedido. Sem despacho correspondente — ou com o Gossnab inalcançável — recusa com `ERR_CRATE_PUBLISH_NO_DISPATCH` (fail-closed): sem despacho, sem publish.
+3. **Checkout exato:** clone completo do repo na Gambi, `git checkout <sha>` e conferência `git rev-parse HEAD == <sha>`. SHA inexistente ou divergente falha sem publicar nada.
+4. **Publish sem reteste:** `cargo publish --no-verify --registry gambi` na raiz do checkout. O `--no-verify` é seguro porque os checks verdes do GitHub aprovaram aquele SHA; o Kombinat publica o SHA testado, não outro.
+
+### 15.2 Árvore de Decisão Técnica (Natasha)
+- **Por que consultar o despacho em vez de confiar no chamador?** Para invocação manual ou agendada não virar publish sem checks verdes; a consulta é barata e a API já existia.
+- **Alternativa descartada:** clone raso da branch padrão. O SHA despachado pode não ser a ponta da branch; clone completo garante o objeto.
+- **Resolução do Ticket #58:** módulo `src/cd/crate_publish.rs` com guarda, checkout e publish atrás de executor injetável; testes em `tests/crate_publish_spec.rs` com repo local de verdade e executor falso que observa o `HEAD` no instante do publish.

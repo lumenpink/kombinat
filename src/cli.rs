@@ -610,12 +610,8 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 .or_else(|_| std::env::var("GAMBI_TOKEN"))
                 .or_else(|_| std::env::var("FORGEJO_TOKEN"))
                 .unwrap_or_default();
-            let clone_url = crate::cd::crate_publish::build_clone_url(
-                &args.forge,
-                &owner,
-                &name,
-                &gambi_token,
-            );
+            let clone_url =
+                crate::cd::crate_publish::build_clone_url(&args.forge, &owner, &name, &gambi_token);
             let work_root = std::env::temp_dir().join("kombinat-crate-publish");
             let req = crate::cd::crate_publish::CratePublishRequest {
                 repo_full_name: args.repo.clone(),

@@ -82,7 +82,11 @@ pub fn fetch_publish_dispatches(
 pub fn parse_repo_full_name(full: &str) -> Result<(String, String), String> {
     let trimmed = full.trim();
     let parts: Vec<&str> = trimmed.split('/').collect();
-    if parts.len() != 2 || parts.iter().any(|p| p.is_empty() || p.contains(char::is_whitespace)) {
+    if parts.len() != 2
+        || parts
+            .iter()
+            .any(|p| p.is_empty() || p.contains(char::is_whitespace))
+    {
         return Err(format!(
             "ERR_CRATE_PUBLISH_REPO_INVALID: repo '{}' fora da forma <dono>/<nome>",
             full
@@ -132,10 +136,7 @@ pub fn checkout_exact_sha(clone_url: &str, sha: &str, dest: &Path) -> Result<Pat
         std::fs::remove_dir_all(&dir)
             .map_err(|e| format!("Falha ao limpar checkout anterior {}: {}", dir.display(), e))?;
     }
-    git(
-        &["clone", clone_url, &dir.to_string_lossy()],
-        None,
-    )?;
+    git(&["clone", clone_url, &dir.to_string_lossy()], None)?;
     git(&["checkout", sha], Some(&dir))?;
     let head = git(&["rev-parse", "HEAD"], Some(&dir))?;
     if head != sha {
