@@ -37,7 +37,7 @@ jobs:
     needs: [check]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     container:
-      image: gambi.2lp.in/lumen/gost-ci-cross:latest
+      image: ghcr.io/lumenpink/gost-ci-cross:latest
     steps:
       - uses: actions/checkout@v4
         with:
