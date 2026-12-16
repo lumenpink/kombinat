@@ -435,28 +435,277 @@ fn build_auth_clone_url(forge_url: &str, owner: &str, repo: &str, token: &str) -
     }
 }
 
-fn clone_commit_and_push<F>(
-    forge_url: &str,
-    owner: &str,
+/// Nome canônico da branch de um bump da cascata.
+pub fn bump_branch_name(package: &str, version: &str) -> String {
+    let sanitize = |s: &str| -> String {
+        s.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect()
+    };
+    format!("cascade/bump-{}-{}", sanitize(package), sanitize(version))
+}
+
+/// PR aberto (ou reusado) para um bump, como a forja o reporta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrInfo {
+    pub number: u64,
+    pub head_sha: String,
+}
+
+/// Status combinado de um commit, como a forja o reporta: estado
+/// agregado e os contextos (nome, status, URL do run).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CombinedStatus {
+    pub state: String,
+    pub contexts: Vec<(String, String, String)>,
+}
+
+/// Extrai o status combinado de um payload da API da forja.
+pub fn parse_combined_status(body: &serde_json::Value) -> CombinedStatus {
+    let mut contexts = Vec::new();
+    if let Some(items) = body["statuses"].as_array() {
+        for s in items {
+            contexts.push((
+                s["context"].as_str().unwrap_or("").to_string(),
+                s["status"].as_str().unwrap_or("").to_string(),
+                s["target_url"].as_str().unwrap_or("").to_string(),
+            ));
+        }
+    }
+    CombinedStatus {
+        state: body["state"].as_str().unwrap_or("pending").to_string(),
+        contexts,
+    }
+}
+
+/// Extrai número e SHA de cabeça de um payload de PR da forja.
+pub fn parse_pr_info(body: &serde_json::Value) -> Option<PrInfo> {
+    Some(PrInfo {
+        number: body["number"].as_u64()?,
+        head_sha: body["head"]["sha"].as_str()?.to_string(),
+    })
+}
+
+/// Porta da forja para o fluxo do bump (GOST-27): abrir/reusar o PR,
+/// ler o status da CI e mergear via API. Merge é ato exclusivo da
+/// forja (lumen/gost#67) — esta porta é o único caminho de integração
+/// de um bump.
+pub trait BumpForge {
+    fn create_or_find_pr(
+        &self,
+        repo: &str,
+        head_branch: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<PrInfo, String>;
+    fn combined_status(&self, repo: &str, sha: &str) -> Result<CombinedStatus, String>;
+    /// Dispara o merge e relê o estado: `true` somente se a forja
+    /// confirma o PR mergeado (o estado da forja é a verdade).
+    fn merge_pr(&self, repo: &str, number: u64) -> Result<bool, String>;
+}
+
+/// Implementação de produção da porta sobre a API da Forgejo.
+pub struct ForgejoBumpForge {
+    forge_url: String,
+    owner: String,
+    token: String,
+}
+
+impl ForgejoBumpForge {
+    pub fn new(forge_url: &str, owner: &str, token: &str) -> Self {
+        Self {
+            forge_url: forge_url.trim_end_matches('/').to_string(),
+            owner: owner.to_string(),
+            token: token.to_string()
+        }
+    }
+
+    fn get_json(&self, path: &str) -> Result<serde_json::Value, String> {
+        let url = format!("{}{}", self.forge_url, path);
+        let mut req = ureq::get(&url);
+        if !self.token.is_empty() {
+            req = req.header("Authorization", &format!("token {}", self.token));
+        }
+        let mut resp = req
+            .call()
+            .map_err(|e| format!("GET {} falhou: {}", path, e))?;
+        resp.body_mut()
+            .read_json()
+            .map_err(|e| format!("Resposta inválida de GET {}: {}", path, e))
+    }
+
+    fn post_json(
+        &self,
+        path: &str,
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let url = format!("{}{}", self.forge_url, path);
+        let mut req = ureq::post(&url);
+        if !self.token.is_empty() {
+            req = req.header("Authorization", &format!("token {}", self.token));
+        }
+        let mut resp = req
+            .send_json(payload)
+            .map_err(|e| format!("POST {} falhou: {}", path, e))?;
+        let text = resp.body_mut().read_to_string().unwrap_or_default();
+        if text.trim().is_empty() {
+            return Ok(serde_json::Value::Null);
+        }
+        serde_json::from_str(&text).map_err(|e| format!("Resposta inválida de POST {}: {}", path, e))
+    }
+
+    fn repo_path(&self, repo: &str) -> String {
+        format!("/api/v1/repos/{}/{}", self.owner, repo)
+    }
+}
+
+impl BumpForge for ForgejoBumpForge {
+    fn create_or_find_pr(
+        &self,
+        repo: &str,
+        head_branch: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<PrInfo, String> {
+        // Reuso idempotente: PR aberto da mesma branch já é o bump.
+        let list_path = format!("{}/pulls?state=open&limit=50", self.repo_path(repo));
+        if let Ok(list) = self.get_json(&list_path) {
+            if let Some(items) = list.as_array() {
+                for item in items {
+                    if item["head"]["ref"].as_str() == Some(head_branch) {
+                        if let Some(info) = parse_pr_info(item) {
+                            return Ok(info);
+                        }
+                    }
+                }
+            }
+        }
+        let create_path = format!("{}/pulls", self.repo_path(repo));
+        let payload = serde_json::json!({
+            "title": title,
+            "body": body,
+            "head": head_branch,
+            "base": "main",
+        });
+        let created = self
+            .post_json(&create_path, &payload)
+            .map_err(|e| format!("Falha ao abrir o PR do bump em {}: {}", repo, e))?;
+        parse_pr_info(&created)
+            .ok_or_else(|| format!("PR de {} criado sem número/SHA legíveis", repo))
+    }
+
+    fn combined_status(&self, repo: &str, sha: &str) -> Result<CombinedStatus, String> {
+        let path = format!("{}/commits/{}/status", self.repo_path(repo), sha);
+        let body = self
+            .get_json(&path)
+            .map_err(|e| format!("Falha ao ler o status de {} @ {}: {}", repo, sha, e))?;
+        Ok(parse_combined_status(&body))
+    }
+
+    fn merge_pr(&self, repo: &str, number: u64) -> Result<bool, String> {
+        let path = format!("{}/pulls/{}/merge", self.repo_path(repo), number);
+        let payload = serde_json::json!({ "Do": "merge" });
+        self.post_json(&path, &payload)
+            .map_err(|e| format!("Falha ao mergear o PR #{} de {}: {}", number, repo, e))?;
+        // O estado da forja é a verdade: relê o PR e confirma.
+        let get_path = format!("{}/pulls/{}", self.repo_path(repo), number);
+        let body = self
+            .get_json(&get_path)
+            .map_err(|e| format!("Falha ao reler o PR #{} de {}: {}", number, repo, e))?;
+        Ok(body["merged"].as_bool().unwrap_or(false))
+    }
+}
+
+/// Resultado tipado de um bump da cascata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BumpOutcome {
+    /// CI verde lida no run e merge confirmado pela forja.
+    Merged { pr: u64 },
+    /// O mutador não produziu diff: nada a integrar.
+    NoChanges,
+    /// Dry-run: diff reportado, sem push nem PR.
+    DryRun,
+    /// CI vermelha: sem merge, PR aberto e run identificado.
+    Red { pr: u64, status: CombinedStatus },
+    /// Orçamento de espera esgotado com a CI ainda pendente.
+    Pending { pr: u64 },
+}
+
+/// Acompanha a CI do PR do bump e mergeia via forja somente com
+/// verde lido no run. Vermelho não mergeia nem retenta; pendente
+/// além do orçamento devolve `Pending` com o PR aberto — o estado
+/// fica visível na forja, nunca um loop silencioso em casa.
+pub fn await_ci_and_merge(
+    forge: &dyn BumpForge,
     repo: &str,
-    token: &str,
+    pr: &PrInfo,
+    max_attempts: usize,
+    sleeper: &dyn Fn(),
+) -> Result<BumpOutcome, String> {
+    let attempts = max_attempts.max(1);
+    for i in 0..attempts {
+        let st = forge.combined_status(repo, &pr.head_sha)?;
+        match st.state.as_str() {
+            "success" => {
+                if forge.merge_pr(repo, pr.number)? {
+                    return Ok(BumpOutcome::Merged { pr: pr.number });
+                }
+                return Err(format!(
+                    "A forja não confirmou o merge do PR #{} de {} — o estado da forja é a verdade; nada foi integrado localmente",
+                    pr.number, repo
+                ));
+            }
+            "failure" | "error" => {
+                return Ok(BumpOutcome::Red {
+                    pr: pr.number,
+                    status: st,
+                });
+            }
+            _ => {
+                if i + 1 < attempts {
+                    sleeper();
+                }
+            }
+        }
+    }
+    Ok(BumpOutcome::Pending { pr: pr.number })
+}
+
+/// Clona o downstream, aplica o bump numa branch própria, empurra a
+/// branch e integra pelo PR na forja (ver `await_ci_and_merge`).
+/// Nenhum push toca a main e nenhuma verificação por compilação
+/// local faz parte do caminho (kombinat#60).
+#[allow(clippy::too_many_arguments)]
+pub fn clone_commit_and_open_pr_with_url<F>(
+    clone_url: &str,
+    repo: &str,
+    package: &str,
+    version: &str,
     commit_msg: &str,
     dry_run: bool,
+    forge: &dyn BumpForge,
+    max_attempts: usize,
+    sleeper: &dyn Fn(),
     mutator: F,
-) -> Result<bool, String>
+) -> Result<BumpOutcome, String>
 where
     F: FnOnce(&Path) -> Result<(), String>,
 {
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let repo_dir = tmp.path().join(repo);
-    let clone_url = build_auth_clone_url(forge_url, owner, repo, token);
 
     let clone_out = Command::new("git")
         .args([
             "clone",
             "--depth",
             "1",
-            &clone_url,
+            clone_url,
             &repo_dir.to_string_lossy(),
         ])
         .output()
@@ -469,6 +718,21 @@ where
         ));
     }
 
+    let branch = bump_branch_name(package, version);
+    let checkout = Command::new("git")
+        .args(["checkout", "-b", &branch])
+        .current_dir(&repo_dir)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !checkout.status.success() {
+        return Err(format!(
+            "git checkout -b {} falhou em {}: {}",
+            branch,
+            repo,
+            String::from_utf8_lossy(&checkout.stderr)
+        ));
+    }
+
     mutator(&repo_dir)?;
 
     let status_out = Command::new("git")
@@ -478,12 +742,12 @@ where
         .map_err(|e| e.to_string())?;
     let dirty = String::from_utf8_lossy(&status_out.stdout);
     if dirty.trim().is_empty() {
-        return Ok(false);
+        return Ok(BumpOutcome::NoChanges);
     }
 
     if dry_run {
         println!("  [DRY-RUN] {} teria alterações:\n{}", repo, dirty.trim());
-        return Ok(true);
+        return Ok(BumpOutcome::DryRun);
     }
 
     let _ = Command::new("git")
@@ -522,19 +786,82 @@ where
     }
 
     let push = Command::new("git")
-        .args(["push", "origin", "main"])
+        .args(["push", "origin", &branch])
         .current_dir(&repo_dir)
         .output()
         .map_err(|e| e.to_string())?;
     if !push.status.success() {
         return Err(format!(
-            "git push falhou em {}: {}",
+            "git push da branch {} falhou em {}: {}",
+            branch,
             repo,
             String::from_utf8_lossy(&push.stderr)
         ));
     }
 
-    Ok(true)
+    let body = format!(
+        "Bump automático da cascata do Kombinat (kombinat#60).\n\nO portão deste bump é a CI deste PR: o merge é executado pela forja, via API, somente com o verde lido no run — sem verificação por compilação local e sem push direto na main."
+    );
+    let pr = forge.create_or_find_pr(repo, &branch, commit_msg, &body)?;
+    await_ci_and_merge(forge, repo, &pr, max_attempts, sleeper)
+}
+
+/// Wrapper de produção: monta a URL de clone autenticada e a porta
+/// da Forgejo, com o orçamento de espera da CI vindo do ambiente.
+#[allow(clippy::too_many_arguments)]
+pub fn clone_commit_and_open_pr<F>(
+    forge_url: &str,
+    owner: &str,
+    repo: &str,
+    token: &str,
+    package: &str,
+    version: &str,
+    commit_msg: &str,
+    dry_run: bool,
+    mutator: F,
+) -> Result<BumpOutcome, String>
+where
+    F: FnOnce(&Path) -> Result<(), String>,
+{
+    let clone_url = build_auth_clone_url(forge_url, owner, repo, token);
+    let forge = ForgejoBumpForge::new(forge_url, owner, token);
+    let attempts: usize = std::env::var("KOMBINAT_CASCADE_CI_ATTEMPTS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(40);
+    let interval_secs: u64 = std::env::var("KOMBINAT_CASCADE_CI_INTERVAL_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
+    let sleeper = move || {
+        std::thread::sleep(std::time::Duration::from_secs(interval_secs));
+    };
+    clone_commit_and_open_pr_with_url(
+        &clone_url,
+        repo,
+        package,
+        version,
+        commit_msg,
+        dry_run,
+        &forge,
+        attempts,
+        &sleeper,
+        mutator,
+    )
+}
+
+/// Formata os contextos de um status combinado para o relatório
+/// (o run identificado: contexto, estado e URL).
+pub fn describe_status(status: &CombinedStatus) -> String {
+    if status.contexts.is_empty() {
+        return format!("estado {}", status.state);
+    }
+    status
+        .contexts
+        .iter()
+        .map(|(ctx, st, url)| format!("{} = {} ({})", ctx, st, url))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// Extrai os IDs de runs em estado ativo (`running`, `waiting`, `queued`) do JSON da API de Actions.
@@ -924,13 +1251,14 @@ pub fn execute_cascade(
                 let tok_clone = token.to_string();
                 let forge_base = forge_url.trim_end_matches('/').to_string();
                 let owner_clone = owner.to_string();
-                let repo_clone = repo.clone();
 
-                let push_res = clone_commit_and_push(
+                let push_res = clone_commit_and_open_pr(
                     forge_url,
                     owner,
                     &repo,
                     token,
+                    package,
+                    &clean_ver,
                     &commit_msg,
                     dry_run,
                     move |repo_dir| {
@@ -980,41 +1308,40 @@ pub fn execute_cascade(
                             ));
                         }
 
-                        // Pré-validação de compilação antes de enviar o bump para a main
-                        let mut check_cmd = Command::new("cargo");
-                        check_cmd
-                            .args(["check", "--workspace"])
-                            .current_dir(repo_dir)
-                            .env("CARGO_REGISTRIES_GAMBI_INDEX", &gambi_index);
-                        if !tok_clone.is_empty() {
-                            check_cmd.env(
-                                "CARGO_REGISTRIES_GAMBI_TOKEN",
-                                format!("Bearer {}", tok_clone),
-                            );
-                        }
-                        let check_out = check_cmd.output().map_err(|e| {
-                            format!("Falha ao executar cargo check em {}: {}", repo_clone, e)
-                        })?;
-                        if !check_out.status.success() {
-                            return Err(format!(
-                                "cargo check falhou em {} após bump consolidado (aguardando convergência): {}",
-                                repo_clone,
-                                String::from_utf8_lossy(&check_out.stderr)
-                            ));
-                        }
+                        // Sem pré-validação por compilação local (kombinat#60):
+                        // o portão do bump é a CI do PR na forja, que é
+                        // completa (fmt, clippy, suíte) — o lockfile
+                        // atualizado acima é o que o PR carrega.
                         Ok(())
                     },
                 );
 
                 match push_res {
-                    Ok(true) => {
+                    Ok(BumpOutcome::Merged { pr }) => {
                         updated_count += 1;
                         println!(
-                            "  ✓ '{}' atualizado para {} @ {}.",
-                            repo, package, clean_ver
+                            "  ✓ '{}' atualizado para {} @ {} (PR #{} mergeado pela forja).",
+                            repo, package, clean_ver, pr
                         );
                     }
-                    Ok(false) => {}
+                    Ok(BumpOutcome::DryRun) => {
+                        updated_count += 1;
+                    }
+                    Ok(BumpOutcome::NoChanges) => {}
+                    Ok(BumpOutcome::Red { pr, status }) => {
+                        eprintln!(
+                            "  ✗ [CASCADE] Bump de '{}' NÃO mergeado: PR #{} aberto com CI vermelha — {}. O PR fica aberto na forja para correção.",
+                            repo,
+                            pr,
+                            describe_status(&status)
+                        );
+                    }
+                    Ok(BumpOutcome::Pending { pr }) => {
+                        eprintln!(
+                            "  ⏳ [CASCADE] Bump de '{}' aguarda a CI: PR #{} aberto; orçamento de espera esgotado sem veredito.",
+                            repo, pr
+                        );
+                    }
                     Err(e) => {
                         eprintln!("  ⚠ [CASCADE] Bump de '{}' adiado/ignorado: {}", repo, e);
                     }
@@ -1052,11 +1379,13 @@ pub fn execute_cascade(
                 let commit_msg = format!("chore(gost): bump {} to {}", package, clean_ver);
                 let new_gv_clone = new_gostver.clone();
 
-                let did_push = clone_commit_and_push(
+                let outcome = clone_commit_and_open_pr(
                     forge_url,
                     owner,
                     &repo,
                     token,
+                    package,
+                    &clean_ver,
                     &commit_msg,
                     dry_run,
                     move |repo_dir| {
@@ -1077,14 +1406,37 @@ pub fn execute_cascade(
                         }
                         Ok(())
                     },
-                )?;
+                );
 
-                if did_push {
-                    updated_count += 1;
-                    println!(
-                        "  ✓ '{}' atualizado e recompilado (.gost/GOST.md) para {} @ {}.",
-                        repo, package, clean_ver
-                    );
+                match outcome {
+                    Ok(BumpOutcome::Merged { pr }) => {
+                        updated_count += 1;
+                        println!(
+                            "  ✓ '{}' atualizado e recompilado (.gost/GOST.md) para {} @ {} (PR #{} mergeado pela forja).",
+                            repo, package, clean_ver, pr
+                        );
+                    }
+                    Ok(BumpOutcome::DryRun) => {
+                        updated_count += 1;
+                    }
+                    Ok(BumpOutcome::NoChanges) => {}
+                    Ok(BumpOutcome::Red { pr, status }) => {
+                        eprintln!(
+                            "  ✗ [CASCADE] Bump GOST de '{}' NÃO mergeado: PR #{} aberto com CI vermelha — {}. O PR fica aberto na forja para correção.",
+                            repo,
+                            pr,
+                            describe_status(&status)
+                        );
+                    }
+                    Ok(BumpOutcome::Pending { pr }) => {
+                        eprintln!(
+                            "  ⏳ [CASCADE] Bump GOST de '{}' aguarda a CI: PR #{} aberto; orçamento de espera esgotado sem veredito.",
+                            repo, pr
+                        );
+                    }
+                    Err(e) => {
+                        eprintln!("  ⚠ [CASCADE] Bump GOST de '{}' adiado/ignorado: {}", repo, e);
+                    }
                 }
             }
 
