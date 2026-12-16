@@ -9,8 +9,8 @@
 use kombinat::cd::banca::{BancaConfig, BancaStore};
 use kombinat::cd::delivery::DeliveryConfig;
 use kombinat::cd::github_artifacts::{
-    asset_version, parse_releases_json, plan_redistribution, redistribute, select_release,
-    BancaSink, DeliveredLedger, PlannedDestination,
+    BancaSink, DeliveredLedger, PlannedDestination, asset_version, parse_releases_json,
+    plan_redistribution, redistribute, select_release,
 };
 use kombinat::cd::pratilera::PratileraConfig;
 use std::collections::HashMap;
@@ -365,7 +365,10 @@ fn plan_respects_absent_sections_and_dev_naming() {
     let stable = select_release(&releases, "stable", Some("1.2.0")).unwrap();
     let plan = plan_redistribution(&only_binaries, stable, "stable", Some("1.2.0"));
     assert_eq!(plan.len(), 1);
-    assert!(matches!(plan[0].destination, PlannedDestination::Banca { .. }));
+    assert!(matches!(
+        plan[0].destination,
+        PlannedDestination::Banca { .. }
+    ));
 
     // No dev, artefato fora da nomeação canônica não tem versão: fora do plano.
     let dev_body = serde_json::json!([
@@ -390,9 +393,7 @@ fn same_version_with_new_bytes_is_a_new_artifact() {
     let mut ledger = DeliveredLedger::default();
     let dev = select_release(&releases, "dev", None).unwrap();
 
-    let run_with = |rig: &mut Rig,
-                    ledger: &mut DeliveredLedger,
-                    bytes: &'static [u8]| {
+    let run_with = |rig: &mut Rig, ledger: &mut DeliveredLedger, bytes: &'static [u8]| {
         let fetch = move |url: &str| {
             if url.ends_with(".tar.gz") {
                 Ok(bytes.to_vec())

@@ -883,9 +883,8 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 "★ [KOMBINAT] Redistribuindo artefatos da release ({}) de '{}' pros destinos de casa...",
                 args.channel, args.repo
             );
-            let (gh_owner, gh_repo) =
-                crate::cd::crate_publish::parse_repo_full_name(&args.repo)
-                    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            let (gh_owner, gh_repo) = crate::cd::crate_publish::parse_repo_full_name(&args.repo)
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
             let config = crate::cd::delivery::DeliveryConfig::load_from_repo_dir(&args.dir)?;
 
             let releases = crate::cd::github_artifacts::fetch_releases(&gh_owner, &gh_repo)
@@ -910,8 +909,8 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             let mut ledger = crate::cd::github_artifacts::DeliveredLedger::load(&ledger_path)
                 .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
 
-            let scratch = tempfile::tempdir()
-                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            let scratch =
+                tempfile::tempdir().map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
             let banca_cfg = crate::cd::banca::BancaConfig::from_env();
             let mut r2_store = crate::cd::banca::R2BancaStore::new(&banca_cfg);
             let mut sink = crate::cd::github_artifacts::BancaSink {
@@ -957,7 +956,10 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 println!("    ✓ {}", name);
             }
             for name in &report.skipped_already_delivered {
-                println!("    ↷ {} (versão + SHA já constam do livro de entregas)", name);
+                println!(
+                    "    ↷ {} (versão + SHA já constam do livro de entregas)",
+                    name
+                );
             }
             println!(
                 "  [3/3] Livro de entregas atualizado em {}",

@@ -11,9 +11,9 @@
 //! artefato). Camada de artefato compilado — distinta da camada de
 //! fonte (crates) do `crate_publish`.
 
-use super::banca::{publish_binary_to_banca, BancaConfig, BancaStore};
+use super::banca::{BancaConfig, BancaStore, publish_binary_to_banca};
 use super::delivery::DeliveryConfig;
-use super::pratilera::{publish_apk, PratileraConfig};
+use super::pratilera::{PratileraConfig, publish_apk};
 use std::path::{Path, PathBuf};
 
 /// Asset de uma release do GitHub.
@@ -43,10 +43,7 @@ pub fn parse_releases_json(body: &serde_json::Value) -> Vec<GithubRelease> {
                 for a in list {
                     assets.push(GithubAsset {
                         name: a["name"].as_str().unwrap_or("").to_string(),
-                        download_url: a["browser_download_url"]
-                            .as_str()
-                            .unwrap_or("")
-                            .to_string(),
+                        download_url: a["browser_download_url"].as_str().unwrap_or("").to_string(),
                         size: a["size"].as_u64().unwrap_or(0),
                     });
                 }
@@ -208,26 +205,27 @@ pub fn plan_redistribution(
             }
             continue;
         }
-        if let Some(binaries) = &config.binaries {
-            if let Some(platform) = binaries
+        let banca_match = config.binaries.as_ref().and_then(|binaries| {
+            binaries
                 .platforms
                 .iter()
                 .find(|p| asset.name.contains(p.as_str()))
-            {
-                let v = match channel {
-                    "stable" => version.map(|s| s.to_string()),
-                    _ => asset_version(&binaries.name, &asset.name),
-                };
-                if let Some(v) = v {
-                    plan.push(PlannedAsset {
-                        asset_name: asset.name.clone(),
-                        download_url: asset.download_url.clone(),
-                        version: v,
-                        destination: PlannedDestination::Banca {
-                            platform: platform.clone(),
-                        },
-                    });
-                }
+                .map(|platform| (binaries, platform))
+        });
+        if let Some((binaries, platform)) = banca_match {
+            let v = match channel {
+                "stable" => version.map(|s| s.to_string()),
+                _ => asset_version(&binaries.name, &asset.name),
+            };
+            if let Some(v) = v {
+                plan.push(PlannedAsset {
+                    asset_name: asset.name.clone(),
+                    download_url: asset.download_url.clone(),
+                    version: v,
+                    destination: PlannedDestination::Banca {
+                        platform: platform.clone(),
+                    },
+                });
             }
         }
     }
@@ -258,7 +256,14 @@ impl DeliveredLedger {
             .any(|e| e.app == app && e.version == version && e.sha256 == sha256)
     }
 
-    pub fn record(&mut self, app: &str, version: &str, channel: &str, asset_name: &str, sha256: &str) {
+    pub fn record(
+        &mut self,
+        app: &str,
+        version: &str,
+        channel: &str,
+        asset_name: &str,
+        sha256: &str,
+    ) {
         if !self.contains(app, version, sha256) {
             self.entries.push(DeliveredEntry {
                 app: app.to_string(),
@@ -289,8 +294,13 @@ impl DeliveredLedger {
         }
         let text = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Falha ao serializar o livro de entregas: {}", e))?;
-        std::fs::write(path, text)
-            .map_err(|e| format!("Falha ao gravar o livro de entregas {}: {}", path.display(), e))
+        std::fs::write(path, text).map_err(|e| {
+            format!(
+                "Falha ao gravar o livro de entregas {}: {}",
+                path.display(),
+                e
+            )
+        })
     }
 }
 
@@ -326,9 +336,18 @@ pub fn redistribute(
     scratch: &Path,
 ) -> Result<RedistributeReport, String> {
     let plan = plan_redistribution(config, release, channel, version);
-    std::fs::create_dir_all(scratch)
-        .map_err(|e| format!("Falha ao criar o diretório de trabalho {}: {}", scratch.display(), e))?;
-    let banca_channel = if channel == "stable" { "stable" } else { "nightly" };
+    std::fs::create_dir_all(scratch).map_err(|e| {
+        format!(
+            "Falha ao criar o diretório de trabalho {}: {}",
+            scratch.display(),
+            e
+        )
+    })?;
+    let banca_channel = if channel == "stable" {
+        "stable"
+    } else {
+        "nightly"
+    };
     let pratilera_channel = if channel == "stable" { "stable" } else { "dev" };
 
     let mut report = RedistributeReport {
@@ -341,7 +360,9 @@ pub fn redistribute(
         let bytes = fetcher(&asset.download_url)?;
         let sha256 = super::r2::sha256_hex(&bytes);
         if ledger.contains(&config.project_name, &asset.version, &sha256) {
-            report.skipped_already_delivered.push(asset.asset_name.clone());
+            report
+                .skipped_already_delivered
+                .push(asset.asset_name.clone());
             continue;
         }
         let file_path: PathBuf = scratch.join(&asset.asset_name);
@@ -380,10 +401,14 @@ pub fn redistribute(
                     .as_ref()
                     .map(|m| m.name.clone())
                     .unwrap_or_else(|| config.project_name.clone());
-                publish_apk(&file_path, &app, &asset.version, pratilera_channel, cfg)
-                    .map_err(|e| {
-                        format!("Falha ao entregar '{}' na Pratilera: {}", asset.asset_name, e)
-                    })?;
+                publish_apk(&file_path, &app, &asset.version, pratilera_channel, cfg).map_err(
+                    |e| {
+                        format!(
+                            "Falha ao entregar '{}' na Pratilera: {}",
+                            asset.asset_name, e
+                        )
+                    },
+                )?;
             }
         }
         let _ = std::fs::remove_file(&file_path);
