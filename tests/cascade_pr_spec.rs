@@ -272,6 +272,102 @@ fn bump_without_changes_opens_no_pr() {
     assert_eq!(*forge.merge_calls.borrow(), 0);
 }
 
+// ---------- Fase 7: mutantes e fronteiras ----------
+
+#[test]
+fn zero_attempt_budget_still_queries_once() {
+    let forge = FakeForge::with_statuses(vec![status("success")]);
+    let outcome = await_ci_and_merge(&forge, "repo", &pr(), 0, &|| {}).expect("orçamento zero");
+    assert!(matches!(outcome, BumpOutcome::Merged { pr: 7 }));
+    assert_eq!(*forge.status_queries.borrow(), 1);
+}
+
+#[test]
+fn status_query_error_propagates_without_merging() {
+    struct ErrForge;
+    impl BumpForge for ErrForge {
+        fn create_or_find_pr(
+            &self,
+            _repo: &str,
+            _head: &str,
+            _title: &str,
+            _body: &str,
+        ) -> Result<PrInfo, String> {
+            unreachable!()
+        }
+        fn combined_status(&self, _repo: &str, _sha: &str) -> Result<CombinedStatus, String> {
+            Err("forja fora do ar".to_string())
+        }
+        fn merge_pr(&self, _repo: &str, _number: u64) -> Result<bool, String> {
+            panic!("merge jamais é chamado quando a leitura do status falha");
+        }
+    }
+    let err = await_ci_and_merge(&ErrForge, "repo", &pr(), 3, &|| {})
+        .expect_err("erro de leitura se propaga");
+    assert!(err.contains("forja fora do ar"));
+    assert!(parse_pr_info(&serde_json::json!({ "number": 3 })).is_none());
+}
+
+#[test]
+fn dry_run_reports_without_pushing_or_pr() {
+    let (_dir, remote, main_sha) = fixture_remote();
+    let forge = FakeForge::with_statuses(vec![status("success")]);
+    let outcome = clone_commit_and_open_pr_with_url(
+        &remote,
+        "downstream",
+        "cccp",
+        "3.2.2",
+        "chore(deps): bump cccp to 3.2.2",
+        true,
+        &forge,
+        5,
+        &|| {},
+        |repo_dir| {
+            std::fs::write(repo_dir.join("VERSION.txt"), "3.2.2\n").map_err(|e| e.to_string())
+        },
+    )
+    .expect("dry-run");
+    assert!(matches!(outcome, BumpOutcome::DryRun));
+    let bare = Path::new(&remote);
+    assert_eq!(git(bare, &["rev-parse", "main"]), main_sha);
+    let branches = git(bare, &["branch", "--list", "cascade/*"]);
+    assert!(branches.is_empty(), "dry-run não empurra branch: {}", branches);
+    assert!(forge.created.borrow().is_empty());
+}
+
+#[test]
+fn red_ci_end_to_end_leaves_pr_branch_and_main_untouched() {
+    let (_dir, remote, main_sha) = fixture_remote();
+    let forge = FakeForge::with_statuses(vec![status("failure")]);
+    let outcome = clone_commit_and_open_pr_with_url(
+        &remote,
+        "downstream",
+        "cccp",
+        "3.2.2",
+        "chore(deps): bump cccp to 3.2.2",
+        false,
+        &forge,
+        5,
+        &|| {},
+        |repo_dir| {
+            std::fs::write(repo_dir.join("VERSION.txt"), "3.2.2\n").map_err(|e| e.to_string())
+        },
+    )
+    .expect("fluxo vermelho");
+    match outcome {
+        BumpOutcome::Red { pr, status } => {
+            assert_eq!(pr, 7);
+            assert_eq!(status.state, "failure");
+        }
+        other => panic!("esperava Red, veio {:?}", other),
+    }
+    assert_eq!(*forge.merge_calls.borrow(), 0);
+    let bare = Path::new(&remote);
+    // A branch do bump existe (o PR está aberto na forja), a main não se moveu.
+    assert!(git(bare, &["rev-parse", "--verify", "refs/heads/cascade/bump-cccp-3.2.2"]).len() == 40);
+    assert_eq!(git(bare, &["rev-parse", "main"]), main_sha);
+}
+
 // ---------- Regressão de fonte: o portão antigo sumiu ----------
 
 #[test]
