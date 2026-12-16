@@ -116,6 +116,28 @@ pub enum PublishCommands {
 
     /// Publica site estático no Cloudflare Pages
     Site(PublishSiteArgs),
+
+    /// Publica a crate dev no registro Cargo da Gambi, sob despacho do Gossnab (só o SHA aprovado)
+    Crate(PublishCrateArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct PublishCrateArgs {
+    /// Repo na forja, na forma <dono>/<nome>
+    #[arg(long)]
+    pub repo: String,
+
+    /// SHA exato aprovado pelos checks e indicado no despacho do Gossnab
+    #[arg(long)]
+    pub sha: String,
+
+    /// URL base da forja Gambi (clone do repo)
+    #[arg(long, env = "GAMBI_URL", default_value = "https://gambi.2lp.in")]
+    pub forge: String,
+
+    /// URL base do Gossnab (conferência do despacho); padrão: resolução padrão do cliente
+    #[arg(long)]
+    pub gossnab_url: Option<String>,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -563,6 +585,62 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             );
             println!("  [2/2] Implantação ativa: {}", report.url);
             println!("✓ Publicação de site no Cloudflare Pages concluída.");
+        }
+        Some(Commands::Publish(PublishArgs {
+            command: PublishCommands::Crate(args),
+        })) => {
+            println!(
+                "★ [KOMBINAT] Publicando crate dev de '{}' @ {} no registro Cargo da Gambi (sob despacho do Gossnab)...",
+                args.repo, args.sha
+            );
+            let (owner, name) = crate::cd::crate_publish::parse_repo_full_name(&args.repo)
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+
+            // 1/3 — a guarda: sem despacho vivo do Gossnab, sem publish.
+            let gossnab_url = crate::gossnab::resolve_gossnab_url(args.gossnab_url.as_deref());
+            let dispatches =
+                crate::cd::crate_publish::fetch_publish_dispatches(&gossnab_url, &name)
+                    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            println!(
+                "  [1/3] Despacho publish-dev conferido no Gossnab ({} registro(s) do repo)",
+                dispatches.len()
+            );
+
+            let gambi_token = std::env::var("GAMBI_2LP_IN_TOKEN")
+                .or_else(|_| std::env::var("GAMBI_TOKEN"))
+                .or_else(|_| std::env::var("FORGEJO_TOKEN"))
+                .unwrap_or_default();
+            let clone_url = crate::cd::crate_publish::build_clone_url(
+                &args.forge,
+                &owner,
+                &name,
+                &gambi_token,
+            );
+            let work_root = std::env::temp_dir().join("kombinat-crate-publish");
+            let req = crate::cd::crate_publish::CratePublishRequest {
+                repo_full_name: args.repo.clone(),
+                sha: args.sha.clone(),
+                clone_url,
+                work_root,
+            };
+            let report = crate::cd::crate_publish::publish_dev_crate(
+                &req,
+                &dispatches,
+                &crate::cd::crate_publish::cargo_publish_runner,
+            )
+            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            println!(
+                "  [2/3] Checkout exato do SHA {} e cargo publish --no-verify executados",
+                report.sha
+            );
+            println!(
+                "  [3/3] Pacote {} {} publicado no registro Cargo da Gambi (gambi)",
+                report.package, report.version
+            );
+            println!(
+                "✓ Publish da dev concluído: {} @ {} → {} {} (registro gambi).",
+                report.repo_full_name, report.sha, report.package, report.version
+            );
         }
         Some(Commands::Delivery(args)) => {
             let gambi_token = std::env::var("GAMBI_2LP_IN_TOKEN")
