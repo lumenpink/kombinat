@@ -223,6 +223,100 @@ fn publish_without_dispatch_is_refused_and_never_runs() {
     assert!(!*ran.borrow(), "o executor nunca é invocado sem despacho");
 }
 
+// ---------- Fase 7: mutantes e fronteiras ----------
+
+#[test]
+fn publish_of_a_non_crate_repo_is_refused() {
+    // Repo despachado que não é crate: sem Cargo.toml no commit.
+    let dir = tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-b", "main"]);
+    git(root, &["config", "user.email", "teste@2lp.in"]);
+    git(root, &["config", "user.name", "Teste"]);
+    std::fs::write(root.join("README.md"), "# site\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "c1"]);
+    let sha = git(root, &["rev-parse", "HEAD"]);
+
+    let work = tempdir().expect("workdir");
+    let req = CratePublishRequest {
+        repo_full_name: "lumen/crate-teste".to_string(),
+        sha: sha.clone(),
+        clone_url: root.to_string_lossy().to_string(),
+        work_root: work.path().to_path_buf(),
+    };
+    let dispatches = vec![dispatch("crate-teste", &sha, "running")];
+    let ran = RefCell::new(false);
+    let runner = |_checkout: &Path| {
+        *ran.borrow_mut() = true;
+        Ok("não deveria".to_string())
+    };
+    let err = publish_dev_crate(&req, &dispatches, &runner)
+        .expect_err("repo sem Cargo.toml não é crate publicável");
+    assert!(
+        err.contains("ERR_CRATE_PUBLISH_NOT_A_CRATE"),
+        "erro nomeado esperado: {}",
+        err
+    );
+    assert!(!*ran.borrow());
+}
+
+#[test]
+fn checkout_is_repeatable_for_the_same_sha() {
+    let (dir, sha1, _sha2) = fixture_repo();
+    let work = tempdir().expect("workdir");
+    let url = dir.path().to_string_lossy().to_string();
+    let first = checkout_exact_sha(&url, &sha1, work.path()).expect("primeiro checkout");
+    let second = checkout_exact_sha(&url, &sha1, work.path()).expect("segundo checkout (retry)");
+    assert_eq!(first, second);
+    assert_eq!(git(&second, &["rev-parse", "HEAD"]), sha1);
+}
+
+#[test]
+fn clone_url_and_manifest_edges() {
+    use kombinat::cd::crate_publish::{build_clone_url, manifest_package};
+    assert_eq!(
+        build_clone_url("https://gambi.2lp.in", "lumen", "cccp", ""),
+        "https://gambi.2lp.in/lumen/cccp.git"
+    );
+    assert_eq!(
+        build_clone_url("https://gambi.2lp.in/", "lumen", "cccp", "segredo"),
+        "https://lumen:segredo@gambi.2lp.in/lumen/cccp.git"
+    );
+    // Manifesto virtual de workspace não é crate publicável.
+    assert!(manifest_package("[workspace]\nmembers = []\n").is_err());
+    // Versão herdada do workspace não é string no manifesto da crate.
+    assert!(
+        manifest_package("[package]\nname = \"x\"\nversion.workspace = true\n").is_err()
+    );
+}
+
+#[test]
+fn cli_parses_publish_crate_with_contract_args() {
+    use clap::Parser;
+    use kombinat::cli::{Cli, Commands, PublishArgs, PublishCommands};
+    let cli = Cli::try_parse_from([
+        "kn",
+        "publish",
+        "crate",
+        "--repo",
+        "lumen/cccp",
+        "--sha",
+        "0123456789abcdef0123456789abcdef01234567",
+    ])
+    .expect("parse do publish crate");
+    match cli.command {
+        Some(Commands::Publish(PublishArgs {
+            command: PublishCommands::Crate(args),
+        })) => {
+            assert_eq!(args.repo, "lumen/cccp");
+            assert_eq!(args.sha, "0123456789abcdef0123456789abcdef01234567");
+            assert_eq!(args.forge, "https://gambi.2lp.in");
+        }
+        other => panic!("esperava PublishCommands::Crate, veio {:?}", other),
+    }
+}
+
 #[test]
 fn publish_with_dispatch_but_unknown_sha_fails_before_running() {
     let (dir, _sha1, _sha2) = fixture_repo();
