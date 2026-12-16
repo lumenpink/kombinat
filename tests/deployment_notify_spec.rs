@@ -331,6 +331,115 @@ fn delivery_completion_propagates_notify_failure() {
     assert!(err.contains("500"), "o erro deve nomear o status: {err}");
 }
 
+// ---------- fase 7: mutantes e fronteiras do diff ----------
+
+#[test]
+fn matching_requires_app_version_and_channel_together() {
+    let mut wrong_version = sample_artifact();
+    wrong_version.id = Uuid::parse_str("550e8400-e29b-41d4-a716-446655440002").unwrap();
+    wrong_version.version = "9.9.9".to_string();
+    let mut wrong_channel = sample_artifact();
+    wrong_channel.id = Uuid::parse_str("550e8400-e29b-41d4-a716-446655440003").unwrap();
+    wrong_channel.channel = "nightly".to_string();
+    let server = server_with_pending(vec![wrong_version, wrong_channel], 200);
+    let client = GossnabClient::new(server.base_url.clone());
+
+    let err = notify_delivery_completed(&client, "lauda", "1.4.0", "stable", false, vec![])
+        .expect_err("casamento parcial (só app, ou app+versão) não pode notificar");
+    assert!(err.contains("lauda"));
+    assert!(
+        server.requests().iter().all(|r| r.method != "POST"),
+        "nenhum POST pode sair sem o casamento completo"
+    );
+}
+
+#[test]
+fn two_matching_artifacts_produce_two_events() {
+    let mut second = sample_artifact();
+    second.id = Uuid::parse_str("550e8400-e29b-41d4-a716-446655440004").unwrap();
+    second.file_name = "lauda-aarch64-linux.tar.gz".to_string();
+    let server = server_with_pending(vec![sample_artifact(), second], 200);
+    let client = GossnabClient::new(server.base_url.clone());
+
+    let events = notify_delivery_completed(&client, "lauda", "1.4.0", "stable", false, vec![])
+        .expect("dois artefatos casados devem notificar");
+    assert_eq!(events.len(), 2, "um evento por artefato casado");
+    assert!(
+        events
+            .iter()
+            .all(|e| !e.staging_purged && e.nodes_updated.is_empty()),
+        "staging_purged e nodes_updated passam como vieram, sem invenção"
+    );
+    let posts = server
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "POST")
+        .count();
+    assert_eq!(posts, 2);
+}
+
+#[test]
+fn failure_on_second_notify_still_surfaces_as_error() {
+    use std::sync::atomic::AtomicUsize;
+    let counter = Arc::new(AtomicUsize::new(0));
+    let counter_handler = Arc::clone(&counter);
+    let pending_body = serde_json::to_vec(&{
+        let mut second = sample_artifact();
+        second.id = Uuid::parse_str("550e8400-e29b-41d4-a716-446655440005").unwrap();
+        vec![sample_artifact(), second]
+    })
+    .unwrap();
+    let server = FakeServer::start(Arc::new(move |method, path, _, _| {
+        if method == "GET" {
+            (200, pending_body.clone())
+        } else if path == "/api/v1/events/deployment" {
+            let n = counter_handler.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                (200, b"OK".to_vec())
+            } else {
+                (500, b"erro".to_vec())
+            }
+        } else {
+            (404, b"not found".to_vec())
+        }
+    }));
+    let client = GossnabClient::new(server.base_url.clone());
+
+    let err = notify_delivery_completed(&client, "lauda", "1.4.0", "stable", true, vec![])
+        .expect_err("falha no segundo POST não pode ser engolida");
+    assert!(err.contains("500"), "o erro deve nomear o status: {err}");
+}
+
+#[test]
+fn empty_token_is_treated_as_absent() {
+    let server = FakeServer::start(Arc::new(|_, _, _, _| (200, b"OK".to_vec())));
+    let client = GossnabClient::new(server.base_url.clone()).with_token(Some("   ".to_string()));
+
+    client
+        .notify_deployment(&sample_event())
+        .expect("notify deve aceitar 200");
+    let reqs = server.requests();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(
+        reqs[0].header("authorization"),
+        None,
+        "token vazio não pode virar header Authorization"
+    );
+}
+
+#[test]
+fn base_url_trailing_slash_still_hits_exact_route() {
+    let server = FakeServer::start(Arc::new(|_, _, _, _| (200, b"OK".to_vec())));
+    let client = GossnabClient::new(format!("{}/", server.base_url));
+
+    client
+        .notify_deployment(&sample_event())
+        .expect("notify deve aceitar 200");
+    let reqs = server.requests();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].path, "/api/v1/events/deployment");
+}
+
 // ---------- regressões de fonte ----------
 
 #[test]
