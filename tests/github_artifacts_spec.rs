@@ -339,6 +339,130 @@ fn reprocessing_the_same_artifacts_delivers_nothing_twice() {
     assert_eq!(index.matches("\"lacraia-0.2.0-dev.362.apk\"").count(), 1);
 }
 
+// ---------- Fase 7: mutantes e fronteiras ----------
+
+#[test]
+fn stable_selection_never_takes_a_prerelease() {
+    let body = serde_json::json!([
+        { "tag_name": "v2.0.0", "prerelease": true, "assets": [] }
+    ]);
+    let releases = parse_releases_json(&body);
+    assert!(
+        select_release(&releases, "stable", Some("2.0.0")).is_err(),
+        "prerelease com a tag da versão não é release estável"
+    );
+}
+
+#[test]
+fn plan_respects_absent_sections_and_dev_naming() {
+    // Sem [mobile], o APK fica fora; sem [binaries], o binário fica fora.
+    let only_binaries = DeliveryConfig::from_toml(
+        "[project]\nname = \"lacraia\"\n\n[binaries]\nname = \"lacraia\"\ntarget = \"banca\"\nplatforms = [\"linux-x86_64\"]\n",
+        "lacraia",
+    )
+    .unwrap();
+    let releases = parse_releases_json(&releases_body());
+    let stable = select_release(&releases, "stable", Some("1.2.0")).unwrap();
+    let plan = plan_redistribution(&only_binaries, stable, "stable", Some("1.2.0"));
+    assert_eq!(plan.len(), 1);
+    assert!(matches!(plan[0].destination, PlannedDestination::Banca { .. }));
+
+    // No dev, artefato fora da nomeação canônica não tem versão: fora do plano.
+    let dev_body = serde_json::json!([
+        { "tag_name": "dev", "prerelease": true, "assets": [
+            { "name": "lacraia.apk", "browser_download_url": "https://x/lacraia.apk", "size": 1 }
+        ]}
+    ]);
+    let dev_releases = parse_releases_json(&dev_body);
+    let dev = select_release(&dev_releases, "dev", None).unwrap();
+    assert!(plan_redistribution(&config(), dev, "dev", None).is_empty());
+    assert_eq!(asset_version("lacraia", "outroapp-1.0.0.apk"), None);
+    assert_eq!(asset_version("lacraia", "lacraia-.apk"), None);
+}
+
+#[test]
+fn same_version_with_new_bytes_is_a_new_artifact() {
+    // Idempotência é por versão + SHA: rebuild com bytes diferentes
+    // da mesma versão É artefato novo e deve ser entregue.
+    let releases = parse_releases_json(&releases_body());
+    let config = config();
+    let mut rig = rig();
+    let mut ledger = DeliveredLedger::default();
+    let dev = select_release(&releases, "dev", None).unwrap();
+
+    let run_with = |rig: &mut Rig,
+                    ledger: &mut DeliveredLedger,
+                    bytes: &'static [u8]| {
+        let fetch = move |url: &str| {
+            if url.ends_with(".tar.gz") {
+                Ok(bytes.to_vec())
+            } else if url.ends_with(".apk") {
+                Ok(APK_BYTES.to_vec())
+            } else {
+                Err("url inesperada".to_string())
+            }
+        };
+        let mut sink = BancaSink {
+            store: &mut rig.store,
+            cfg: &rig.cfg,
+        };
+        let pratilera = PratileraConfig {
+            repo_dir: rig.pratilera_dir.clone(),
+            retention_limit: 5,
+        };
+        redistribute(
+            &config,
+            dev,
+            "dev",
+            None,
+            ledger,
+            &fetch,
+            Some(&mut sink),
+            Some(&pratilera),
+            &rig.scratch,
+        )
+        .expect("redistribuição")
+    };
+
+    let first = run_with(&mut rig, &mut ledger, BIN_BYTES);
+    assert_eq!(first.delivered.len(), 2);
+    let second = run_with(&mut rig, &mut ledger, b"binario-rebuild-diferente");
+    assert_eq!(
+        second.delivered,
+        vec!["lacraia-0.2.0-dev.362-linux-x86_64.tar.gz".to_string()],
+        "só o binário mudou de SHA: só ele é entregue de novo"
+    );
+    assert_eq!(
+        second.skipped_already_delivered,
+        vec!["lacraia-0.2.0-dev.362.apk".to_string()]
+    );
+}
+
+#[test]
+fn cli_parses_redistribute() {
+    use clap::Parser;
+    use kombinat::cli::{Cli, Commands};
+    let cli = Cli::try_parse_from([
+        "kn",
+        "redistribute",
+        "--repo",
+        "lumenpink/lacraia",
+        "--channel",
+        "stable",
+        "--version",
+        "1.2.0",
+    ])
+    .expect("parse do redistribute");
+    match cli.command {
+        Some(Commands::Redistribute(args)) => {
+            assert_eq!(args.repo, "lumenpink/lacraia");
+            assert_eq!(args.channel, "stable");
+            assert_eq!(args.version.as_deref(), Some("1.2.0"));
+        }
+        other => panic!("esperava Commands::Redistribute, veio {:?}", other),
+    }
+}
+
 #[test]
 fn ledger_roundtrip_and_missing_sink_is_an_error() {
     let dir = tempdir().expect("tempdir");
