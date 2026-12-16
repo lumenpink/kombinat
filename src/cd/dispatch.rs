@@ -33,6 +33,50 @@ pub fn create_deployment_event(
     }
 }
 
+/// Fecha o ciclo de uma entrega remota bem-sucedida com o Gossnab
+/// (ticket #53): resolve os artefatos ainda pendentes de CD para
+/// `app`+`version`+`channel` e emite um evento de deployment por
+/// artefato casado, com `staging_purged` e `nodes_updated` reais da
+/// execução. É o handler desse evento, no Gossnab, que remove o
+/// artefato de `pending-cd` e registra o deployment.
+///
+/// Falha nunca é silêncio: Gossnab fora, erro no POST ou nenhum
+/// artefato pendente casando devolvem `Err` explícito para o chamador
+/// transformar em erro visível (stdout + código de saída).
+pub fn notify_delivery_completed(
+    client: &crate::gossnab::GossnabClient,
+    app: &str,
+    version: &str,
+    channel: &str,
+    staging_purged: bool,
+    nodes_updated: Vec<String>,
+) -> Result<Vec<DeploymentEvent>, String> {
+    let pending = client.fetch_pending_artifacts()?;
+    let matching: Vec<&StagingArtifact> = pending
+        .iter()
+        .filter(|a| a.app == app && a.version == version && a.channel == channel)
+        .collect();
+    if matching.is_empty() {
+        return Err(format!(
+            "nenhum artefato pendente de CD casa com '{}' @ '{}' (canal '{}') no Gossnab; entrega feita, mas não registrada na SSOT",
+            app, version, channel
+        ));
+    }
+    let mut sent = Vec::with_capacity(matching.len());
+    for artifact in matching {
+        let event =
+            create_deployment_event(artifact, "success", staging_purged, nodes_updated.clone());
+        client.notify_deployment(&event).map_err(|e| {
+            format!(
+                "falha ao registrar a entrega de '{}' @ '{}' (artefato {}): {}",
+                app, version, artifact.id, e
+            )
+        })?;
+        sent.push(event);
+    }
+    Ok(sent)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BancaRetentionPolicy {
     pub max_stable: usize,

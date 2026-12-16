@@ -114,6 +114,10 @@ pub struct DeliveryArgs {
     #[arg(long, env = "GAMBI_OWNER", default_value = "lumen")]
     pub owner: String,
 
+    /// URL base do Gossnab (senão: GOSSNAB_URL/GOSSNAB_SERVER ou https://gossnab.2lp.in)
+    #[arg(long = "gossnab-url", env = "GOSSNAB_URL")]
+    pub gossnab_url: Option<String>,
+
     /// Canal de release (stable ou nightly/dev)
     #[arg(short, long, default_value = "stable")]
     pub channel: String,
@@ -707,6 +711,12 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 return Ok(ExitCode::SUCCESS);
             }
 
+            // Valores reais da execução para o evento de deployment (#53):
+            // só viram `true`/nó listado o que a frente correspondente
+            // de fato executou nesta corrida.
+            let mut staging_purged = false;
+            let mut nodes_updated: Vec<String> = Vec::new();
+
             if let Some(ref b) = config.binaries
                 && let Some(ref app_name) = args.app
             {
@@ -728,10 +738,15 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     &gambi_token,
                     &r2_cfg,
                 ) {
-                    Ok(count) => println!(
-                        "  ✓ Banca R2: {} binário(s) de '{}' @ '{}' publicados e downloads/catalog.json atualizado.",
-                        count, app_name, version
-                    ),
+                    Ok(count) => {
+                        if b.purge_gambi {
+                            staging_purged = true;
+                        }
+                        println!(
+                            "  ✓ Banca R2: {} binário(s) de '{}' @ '{}' publicados e downloads/catalog.json atualizado.",
+                            count, app_name, version
+                        );
+                    }
                     Err(e) => {
                         return Err(format!(
                             "Falha na entrega [binaries] para '{}' no R2: {}",
@@ -845,6 +860,7 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 )?;
                 match outcome {
                     crate::cd::ssh_deploy::DeployOutcome::Success => {
+                        nodes_updated.push(sv.node.clone());
                         println!("  ✓ Stack '{}' implantada em {}", sv.stack, sv.node);
                     }
                     crate::cd::ssh_deploy::DeployOutcome::RolledBack { reason } => {
@@ -859,6 +875,47 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
 
             if let Some((dl, fname)) = pending_staging_purge {
                 crate::cd::staging::purge_staged_artifact(&dl, &fname);
+                staging_purged = true;
+            }
+
+            // Fim da entrega remota: notifica o Gossnab no contrato
+            // canônico (#53). Sem esse evento, o artefato fica pendente
+            // em pending-cd na SSOT dele para sempre. Falha aqui é erro
+            // visível e saída não-zero — a entrega já feita não é
+            // revertida, mas também não é fingida como registrada.
+            if let Some(ref app_name) = args.app {
+                let version = args.version.as_deref().unwrap_or("nightly");
+                let gossnab_url = crate::gossnab::resolve_gossnab_url(args.gossnab_url.as_deref());
+                let client = crate::gossnab::GossnabClient::new(gossnab_url)
+                    .with_token(std::env::var("GOSSNAB_TOKEN").ok());
+                match crate::cd::dispatch::notify_delivery_completed(
+                    &client,
+                    app_name,
+                    version,
+                    &args.channel,
+                    staging_purged,
+                    nodes_updated,
+                ) {
+                    Ok(events) => {
+                        for event in &events {
+                            println!(
+                                "  ✓ Gossnab notificado: deployment de '{}' @ '{}' registrado (artefato {} fora de pending-cd).",
+                                event.app, event.version, event.artifact_id
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        println!(
+                            "  ✗ Falha ao notificar o Gossnab sobre a entrega de '{}' @ '{}': {}",
+                            app_name, version, e
+                        );
+                        return Err(format!(
+                            "Entrega de '{}' concluída, mas o Gossnab não foi notificado: {}",
+                            app_name, e
+                        )
+                        .into());
+                    }
+                }
             }
 
             println!("✓ Orquestração de entrega concluída.");

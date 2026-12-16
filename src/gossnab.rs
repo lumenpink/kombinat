@@ -1,27 +1,33 @@
 //! Gossnab Client and Continuous Deployment (CD) Orchestration
 //! Connects Kombinat to the Gossnab live SSOT API and coordinates staging package purges.
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DeploymentEvent {
-    pub app: String,
-    pub version: String,
-    pub channel: String,
-    pub target_hosts: Vec<String>,
-    pub status: String,
-}
+/// O evento de deployment é o do contrato canônico do Gossnab
+/// (`src/contracts/gossnab.rs`, snapshot em `docs/external/gossnab.yaml`).
+/// Nenhuma struct local divergente: uma definição só, com
+/// `deny_unknown_fields` — ticket #53, par do lumen/gossnab#82.
+pub use crate::contracts::gossnab::DeploymentEvent;
 
 #[derive(Debug, Clone)]
 pub struct GossnabClient {
     base_url: String,
+    token: Option<String>,
 }
 
 impl GossnabClient {
     pub fn new(base_url: impl Into<String>) -> Self {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
+            token: None,
         }
+    }
+
+    /// Configura o token de escrita do Kombinat (prefixo `goss_svc_`,
+    /// contrato do lumen/tulipa-infra#142), enviado no header
+    /// `Authorization` (esquema Bearer) das chamadas autenticadas.
+    /// Token vazio conta como ausente.
+    pub fn with_token(mut self, token: Option<String>) -> Self {
+        self.token = token.filter(|t| !t.trim().is_empty());
+        self
     }
 
     pub fn base_url(&self) -> &str {
@@ -103,19 +109,31 @@ impl GossnabClient {
         }
     }
 
-    /// Notifies Gossnab about completion of a deployment
+    /// Notifica o Gossnab da conclusão de um deployment
+    /// (`POST /api/v1/events/deployment`, corpo do contrato canônico).
+    /// É esse evento que faz o Gossnab remover o artefato de `pending-cd`
+    /// e registrar o deployment na SSOT dele.
     pub fn notify_deployment(&self, event: &DeploymentEvent) -> Result<(), String> {
-        let url = format!("{}/events/deployment", self.base_url);
-        let resp = ureq::post(&url)
-            .send_json(event)
-            .map_err(|e| format!("Falha ao notificar Gossnab em '{}': {}", url, e))?;
+        let url = format!("{}/api/v1/events/deployment", self.base_url);
+        let mut req = ureq::post(&url);
+        if let Some(ref token) = self.token {
+            req = req.header("Authorization", &format!("Bearer {}", token));
+        }
+        let resp = req.send_json(event).map_err(|e| match e {
+            ureq::Error::StatusCode(code) => format!(
+                "Gossnab retornou status {} no evento de deployment em '{}'",
+                code, url
+            ),
+            other => format!("Falha ao notificar Gossnab em '{}': {}", url, other),
+        })?;
 
         if resp.status().as_u16() >= 200 && resp.status().as_u16() < 300 {
             Ok(())
         } else {
             Err(format!(
-                "Gossnab retornou status inesperado no evento de deploy: {}",
-                resp.status()
+                "Gossnab retornou status {} no evento de deployment em '{}'",
+                resp.status().as_u16(),
+                url
             ))
         }
     }

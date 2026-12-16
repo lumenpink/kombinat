@@ -245,3 +245,16 @@ Orquestração em `publish_binary_to_banca` (`src/cd/banca.rs`), com o armazenam
 - **Por que o portão mudou de lugar em vez de somar os dois?** A verificação local era a versão fraca (só compilação) do que a CI do PR faz completo (fmt, clippy, suíte); manter os dois pagava a compilação duas vezes pelo sinal pior e mantinha compilação de rotina nos obis.
 - **Alternativa descartada:** remover só a verificação e manter o push na main. Sem PR não há onde o portão morar, e o push direto seguiria ferindo o merge exclusivo da forja.
 - **Resolução do Ticket #60:** porta `BumpForge` em `src/cd/cascade.rs` (produção `ForgejoBumpForge`), `BumpOutcome` tipado nos dois caminhos da cascata e regressão de fonte garantindo a ausência da verificação local e do push na main; testes em `tests/cascade_pr_spec.rs`.
+
+## 18. Notificação de Deployment ao Gossnab: Contrato Único, Chamada Real (Ticket #53)
+
+### 18.1 Contrato e fluxo
+1. **Uma struct só:** o evento de deployment é `contracts::gossnab::DeploymentEvent` (`artifact_id`, `app`, `version`, `channel`, `status`, `staging_purged`, `nodes_updated`, com `deny_unknown_fields`), idêntica ao snapshot `docs/external/gossnab.yaml` e ao OpenAPI do Gossnab (par: lumen/gossnab#82). A struct divergente que vivia em `src/gossnab.rs` (com `target_hosts`) foi removida.
+2. **Rota real:** `POST {base}/api/v1/events/deployment`. Com token de escrita configurado (env `GOSSNAB_TOKEN`), vai o header `Authorization` (esquema Bearer, token com prefixo `goss_svc_`) — é o que o proxy do obizero (lumen/tulipa-infra#142) exige para a rota passar sem sessão interativa.
+3. **Chamada ao fim da entrega remota:** no `kn delivery --app …` (o fluxo que o Gossnab despacha), concluídas as frentes e a purga de staging, o Kombinat resolve os artefatos pendentes (`GET /api/v1/artifacts/pending-cd`), casa por app+versão+canal e emite um evento por artefato, com `staging_purged` e `nodes_updated` reais da execução. É o handler desse evento, no Gossnab, que remove o artefato de `pending-cd` e registra o deployment.
+4. **Falha nunca é silêncio:** Gossnab fora, 4xx/5xx ou nenhum artefato casando imprime `✗ Falha ao notificar o Gossnab…` com a causa e o `kn` sai com código não-zero — a entrega já feita não é revertida, mas também não é declarada concluída na SSOT sem o evento.
+
+### 18.2 Árvore de Decisão Técnica (Natasha)
+- **Por que resolver o `artifact_id` por `pending-cd` em vez de recebê-lo do despacho?** O despacho do Gossnab chama `kn delivery --app/--channel/--version`, sem id; mudar isso é contrato de outro repo. A leitura de pendentes já existe no cliente e casa todos os artefatos da entrega.
+- **Alternativa descartada:** avisar da falha e sair com código 0. O Gossnab marcaria o despacho como sucesso com o artefato ainda pendente na SSOT dele — a divergência que o ticket existe para eliminar. Com código não-zero, a reconciliação do Gossnab reexecuta e a notificação se completa.
+- **Resolução do Ticket #53:** `notify_deployment` corrigido e `notify_delivery_completed` em `src/cd/dispatch.rs`, chamado pelo `Commands::Delivery`; testes em `tests/deployment_notify_spec.rs`. Spec completa em `docs/specs/spec-53-notify-deployment-contrato.md`.
