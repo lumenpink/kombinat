@@ -37,6 +37,36 @@ pub enum Commands {
 
     /// Propaga bumps em cascata de versões taggeadas (Cargo, GOST/perfis com assemble e gost-ci)
     Cascade(CascadeArgs),
+
+    /// Busca artefatos compilados nas releases públicas do GitHub e redistribui pros destinos do delivery.toml (Banca/Pratilera)
+    Redistribute(RedistributeArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct RedistributeArgs {
+    /// Repo no GitHub, na forma <dono>/<nome> (ex: lumenpink/lacraia)
+    #[arg(long)]
+    pub repo: String,
+
+    /// Canal da release: dev (prerelease rolante) ou stable (release da tag)
+    #[arg(long, default_value = "dev")]
+    pub channel: String,
+
+    /// Versão da release estável (obrigatória no canal stable)
+    #[arg(long)]
+    pub version: Option<String>,
+
+    /// Diretório do projeto (onde vive .gost/delivery.toml)
+    #[arg(long, default_value = ".")]
+    pub dir: std::path::PathBuf,
+
+    /// Caminho do livro-razão de entregas (padrão: <dir>/.kombinat-delivered.json)
+    #[arg(long)]
+    pub ledger: Option<std::path::PathBuf>,
+
+    /// Diretório do repositório da Pratilera (sobrescreve o padrão)
+    #[arg(long)]
+    pub pratilera_dir: Option<std::path::PathBuf>,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -847,6 +877,96 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 &gambi_token,
                 args.dry_run,
             )?;
+        }
+        Some(Commands::Redistribute(args)) => {
+            println!(
+                "★ [KOMBINAT] Redistribuindo artefatos da release ({}) de '{}' pros destinos de casa...",
+                args.channel, args.repo
+            );
+            let (gh_owner, gh_repo) =
+                crate::cd::crate_publish::parse_repo_full_name(&args.repo)
+                    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            let config = crate::cd::delivery::DeliveryConfig::load_from_repo_dir(&args.dir)?;
+
+            let releases = crate::cd::github_artifacts::fetch_releases(&gh_owner, &gh_repo)
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            let release = crate::cd::github_artifacts::select_release(
+                &releases,
+                &args.channel,
+                args.version.as_deref(),
+            )
+            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?
+            .clone();
+            println!(
+                "  [1/3] Release selecionada: {} ({} artefato(s))",
+                release.tag_name,
+                release.assets.len()
+            );
+
+            let ledger_path = args
+                .ledger
+                .clone()
+                .unwrap_or_else(|| args.dir.join(".kombinat-delivered.json"));
+            let mut ledger = crate::cd::github_artifacts::DeliveredLedger::load(&ledger_path)
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+
+            let scratch = tempfile::tempdir()
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            let banca_cfg = crate::cd::banca::BancaConfig::from_env();
+            let mut r2_store = crate::cd::banca::R2BancaStore::new(&banca_cfg);
+            let mut sink = crate::cd::github_artifacts::BancaSink {
+                store: &mut r2_store,
+                cfg: &banca_cfg,
+            };
+            let pratilera_cfg = config.mobile.as_ref().map(|m| {
+                let mut c = crate::cd::pratilera::PratileraConfig {
+                    retention_limit: m.retention_limit,
+                    ..Default::default()
+                };
+                if let Some(d) = &args.pratilera_dir {
+                    c.repo_dir = d.clone();
+                }
+                c
+            });
+
+            let report = crate::cd::github_artifacts::redistribute(
+                &config,
+                &release,
+                &args.channel,
+                args.version.as_deref(),
+                &mut ledger,
+                &crate::cd::github_artifacts::download_asset,
+                if config.binaries.is_some() {
+                    Some(&mut sink)
+                } else {
+                    None
+                },
+                pratilera_cfg.as_ref(),
+                scratch.path(),
+            )
+            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            ledger
+                .save(&ledger_path)
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            println!(
+                "  [2/3] Entregues agora: {}; já entregues antes: {}",
+                report.delivered.len(),
+                report.skipped_already_delivered.len()
+            );
+            for name in &report.delivered {
+                println!("    ✓ {}", name);
+            }
+            for name in &report.skipped_already_delivered {
+                println!("    ↷ {} (versão + SHA já constam do livro de entregas)", name);
+            }
+            println!(
+                "  [3/3] Livro de entregas atualizado em {}",
+                ledger_path.display()
+            );
+            println!(
+                "✓ Redistribuição concluída: release {} de {}.",
+                report.release_tag, args.repo
+            );
         }
         None => {
             use clap::CommandFactory;

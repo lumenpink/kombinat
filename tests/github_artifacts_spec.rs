@@ -336,7 +336,7 @@ fn reprocessing_the_same_artifacts_delivers_nothing_twice() {
     );
     // O índice da Pratilera segue com uma única entrada do APK.
     let index = std::fs::read_to_string(rig.pratilera_dir.join("packages.json")).unwrap();
-    assert_eq!(index.matches("0.2.0-dev.362").count(), 1);
+    assert_eq!(index.matches("\"lacraia-0.2.0-dev.362.apk\"").count(), 1);
 }
 
 #[test]

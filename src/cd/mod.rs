@@ -4,6 +4,7 @@ pub mod cascade;
 pub mod crate_publish;
 pub mod delivery;
 pub mod dispatch;
+pub mod github_artifacts;
 pub mod pages;
 pub mod pratilera;
 pub mod r2;
