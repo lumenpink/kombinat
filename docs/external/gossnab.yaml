@@ -18,13 +18,22 @@ paths:
         required: true
         schema:
           type: string
+      - name: channel
+        in: query
+        description: 'Canal de distribuição (padrão: stable)'
+        required: false
+        schema:
+          type: string
+          nullable: true
       responses:
         '200':
-          description: Informações de atualização para o app e canal solicitado
+          description: Informações de atualização para o app e canal solicitado, da release registrada mais recente
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AppUpdateResponse'
+        '404':
+          description: Nenhuma release registrada para este app neste canal
   /api/v1/artifacts/pending-cd:
     get:
       tags:
@@ -46,11 +55,152 @@ paths:
       operationId: get_catalog
       responses:
         '200':
-          description: Catálogo consolidado de aplicativos publicados na Banca
+          description: Catálogo consolidado de aplicativos e repositórios do ecossistema
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/CatalogResponse'
+  /api/v1/catalog/ingest:
+    post:
+      tags:
+      - crate
+      operationId: post_catalog_ingest
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/RepoEntry'
+        required: true
+      responses:
+        '200':
+          description: Ingestão de repositórios no catálogo concluída
+  /api/v1/ci/runs:
+    get:
+      tags:
+      - crate
+      operationId: get_ci_runs
+      responses:
+        '200':
+          description: Lista compacta de runs de CI (ok, running, na fila, falha)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CiRunsResponse'
+  /api/v1/convergence/reconcile:
+    post:
+      tags:
+      - crate
+      summary: Cria o router oficial com Swagger UI e endpoints de webhook e consulta
+      operationId: post_convergence_reconcile
+      responses:
+        '200':
+          description: Reconciliação disparada com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/convergence.ConvergenceReport'
+        '500':
+          description: Falha ao consultar ou reconciliar pacotes da forja
+  /api/v1/dispatches:
+    get:
+      tags:
+      - crate
+      operationId: get_dispatches
+      parameters:
+      - name: app
+        in: query
+        description: Filtro parcial pelo nome do app
+        required: false
+        schema:
+          type: string
+          nullable: true
+      - name: status
+        in: query
+        description: Filtro por status (pending, running, success, failed)
+        required: false
+        schema:
+          type: string
+          nullable: true
+      - name: kind
+        in: query
+        description: Filtro por tipo (cd ou bump)
+        required: false
+        schema:
+          type: string
+          nullable: true
+      - name: limit
+        in: query
+        description: Limite de registros retornados (padrao 50)
+        required: false
+        schema:
+          type: integer
+          nullable: true
+          minimum: 0
+      responses:
+        '200':
+          description: Historico de execucoes do Kombinat (CD e bumps)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DispatchRecord'
+  /api/v1/dispatches/summary:
+    get:
+      tags:
+      - crate
+      operationId: get_dispatch_summary
+      responses:
+        '200':
+          description: Totais de dispatches calculados no banco
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/crate.models.DispatchSummary'
+  /api/v1/dispatches/{id}:
+    get:
+      tags:
+      - crate
+      operationId: get_dispatch_detail
+      parameters:
+      - name: id
+        in: path
+        description: Identificador do dispatch
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Detalhes e log sanitizado do dispatch
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DispatchRecord'
+        '404':
+          description: Dispatch nao encontrado
+  /api/v1/dispatches/{id}/retry:
+    post:
+      tags:
+      - crate
+      operationId: post_dispatch_retry
+      parameters:
+      - name: id
+        in: path
+        description: Identificador do dispatch a ser reexecutado
+        required: true
+        schema:
+          type: string
+      responses:
+        '202':
+          description: Reexecução aceita e enfileirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetryResponse'
+        '404':
+          description: Dispatch original não encontrado
   /api/v1/events/deployment:
     post:
       tags:
@@ -65,6 +215,10 @@ paths:
       responses:
         '200':
           description: Deploy e purga de staging confirmados
+        '400':
+          description: JSON sintaticamente inválido
+        '422':
+          description: 'Payload fora do contrato: campo desconhecido (deny_unknown_fields), campo obrigatório ausente ou tipo errado; a mensagem nomeia o problema e nenhum artefato é removido'
   /api/v1/queue:
     get:
       tags:
@@ -77,6 +231,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/QueueResponse'
+  /api/v1/repos/{owner}/{repo}/health:
+    get:
+      tags:
+      - crate
+      operationId: get_repo_health
+      parameters:
+      - name: owner
+        in: path
+        description: Proprietário ou organização do repositório
+        required: true
+        schema:
+          type: string
+      - name: repo
+        in: path
+        description: Nome do repositório
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Diagnóstico de saúde e estado do repositório
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepoHealthResponse'
+  /api/v1/repos/{owner}/{repo}/hooks:
+    post:
+      tags:
+      - crate
+      operationId: post_repo_hook
+      parameters:
+      - name: owner
+        in: path
+        description: Proprietário ou organização do repositório
+        required: true
+        schema:
+          type: string
+      - name: repo
+        in: path
+        description: Nome do repositório
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepoHookRegistration'
+        required: true
+      responses:
+        '201':
+          description: Webhook do repositório cadastrado com sucesso
   /api/v1/webhooks/forgejo:
     post:
       tags:
@@ -102,7 +308,11 @@ paths:
         required: true
       responses:
         '202':
-          description: Webhook GitHub aceito para processamento assíncrono
+          description: Webhook GitHub aceito; check_suite verde de repo catalogado despacha o publish da dev pro Kombinat
+        '401':
+          description: Assinatura X-Hub-Signature-256 ausente ou inválida
+        '503':
+          description: Segredo do webhook não configurado (fail-closed)
   /api/v1/webhooks/sourcehut:
     post:
       tags:
@@ -225,9 +435,102 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CatalogApp'
+        repos:
+          type: array
+          items:
+            $ref: '#/components/schemas/RepoEntry'
       additionalProperties: false
+    CiRunEntry:
+      type: object
+      required:
+      - id
+      - repo
+      - title
+      - status
+      - commit
+      - html_url
+      - updated_at
+      properties:
+        commit:
+          type: string
+        fetched_at:
+          type: string
+          description: 'Última conferência da reconciliação para esta entrada (Ticket #79).'
+        html_url:
+          type: string
+        id:
+          type: integer
+          format: int64
+          minimum: 0
+        repo:
+          type: string
+        status:
+          type: string
+        title:
+          type: string
+        updated_at:
+          type: string
+    CiRunsResponse:
+      type: object
+      required:
+      - total
+      - running
+      - queued
+      - ok
+      - failed
+      - runs
+      properties:
+        divergences_corrected:
+          type: integer
+          format: int64
+          description: 'Divergências corrigidas pela reconciliação desde o boot (Ticket #79).'
+          minimum: 0
+        failed:
+          type: integer
+          minimum: 0
+        ok:
+          type: integer
+          minimum: 0
+        queued:
+          type: integer
+          minimum: 0
+        running:
+          type: integer
+          minimum: 0
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/CiRunEntry'
+        total:
+          type: integer
+          minimum: 0
+    ConvergenceReport:
+      type: object
+      description: Relatório consolidado da execução de convergência eventual
+      required:
+      - packages_scanned
+      - dispatches_enqueued
+      - errors
+      properties:
+        dispatches_enqueued:
+          type: integer
+          minimum: 0
+        errors:
+          type: array
+          items:
+            type: string
+        packages_scanned:
+          type: integer
+          minimum: 0
     DeploymentEvent:
       type: object
+      description: |-
+        Evento de deployment Gossnab↔Kombinat (contrato único versionado,
+        gossnab#82): notificação do Kombinat ao concluir uma implantação.
+        O Gossnab é a fonte da verdade deste formato; a rota é
+        `POST /api/v1/events/deployment` e a deserialização é estrita
+        (`deny_unknown_fields`): campo desconhecido, ausente ou com tipo
+        errado é rejeitado com erro explícito, sem efeito colateral.
       required:
       - artifact_id
       - app
@@ -239,30 +542,112 @@ components:
       properties:
         app:
           type: string
+          description: Slug do aplicativo implantado
           example: lauda
         artifact_id:
           type: string
           format: uuid
+          description: UUID do StagingArtifact que foi despachado (o `id` devolvido por GET /api/v1/artifacts/pending-cd)
           example: 550e8400-e29b-41d4-a716-446655440000
         channel:
           type: string
+          description: 'Canal de distribuição do artefato (ex.: stable, dev)'
           example: stable
         nodes_updated:
           type: array
           items:
             type: string
+          description: 'Nós atualizados pela implantação (ex.: ["obizero"])'
           example:
           - obizero
         staging_purged:
           type: boolean
+          description: true se o pacote de staging foi purgado do registry ao concluir o deploy
           example: true
         status:
           type: string
+          description: 'Resultado do deploy: valores canônicos "success" e "failure", registrados como relatados pelo Kombinat'
           example: success
         version:
           type: string
+          description: Versão implantada
           example: 1.4.0
       additionalProperties: false
+    DispatchRecord:
+      type: object
+      required:
+      - id
+      - app
+      - version
+      - channel
+      - status
+      - created_at
+      - updated_at
+      properties:
+        app:
+          type: string
+        channel:
+          type: string
+        command:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+        duration_ms:
+          type: integer
+          format: int64
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+        id:
+          type: string
+        kind:
+          type: string
+        log_output:
+          type: string
+          nullable: true
+        status:
+          type: string
+        updated_at:
+          type: string
+        version:
+          type: string
+      additionalProperties: false
+    DispatchSummary:
+      type: object
+      description: |-
+        Totais de dispatches calculados no banco (Ticket #80):
+        os cartões do painel usam este resumo, nunca a página filtrada.
+      required:
+      - total
+      - success
+      - failed
+      - running
+      - pending
+      - bumps
+      properties:
+        bumps:
+          type: integer
+          minimum: 0
+        failed:
+          type: integer
+          minimum: 0
+        latest_updated_at:
+          type: string
+          nullable: true
+        pending:
+          type: integer
+          minimum: 0
+        running:
+          type: integer
+          minimum: 0
+        success:
+          type: integer
+          minimum: 0
+        total:
+          type: integer
+          minimum: 0
     PipelineRun:
       type: object
       required:
@@ -342,6 +727,113 @@ components:
           items:
             $ref: '#/components/schemas/QueueItem'
       additionalProperties: false
+    RepoCiStatus:
+      type: object
+      required:
+      - name
+      - status
+      properties:
+        description:
+          type: string
+          nullable: true
+        name:
+          type: string
+        status:
+          type: string
+        target_url:
+          type: string
+          nullable: true
+        updated_at:
+          type: string
+          nullable: true
+      additionalProperties: false
+    RepoEntry:
+      type: object
+      required:
+      - name
+      - forge
+      - slug
+      properties:
+        aliases:
+          type: array
+          items:
+            type: string
+        canonical_url:
+          type: string
+          nullable: true
+        ci_status:
+          type: array
+          items:
+            $ref: '#/components/schemas/RepoCiStatus'
+        description:
+          type: string
+        forge:
+          type: string
+        is_mirror:
+          type: boolean
+        is_upstream:
+          type: boolean
+        license:
+          type: string
+        name:
+          type: string
+        open_tickets:
+          type: integer
+          nullable: true
+          minimum: 0
+        server_host:
+          type: string
+          nullable: true
+        slug:
+          type: string
+        topics:
+          type: array
+          items:
+            type: string
+        website:
+          type: string
+      additionalProperties: false
+    RepoHealthResponse:
+      type: object
+      required:
+      - repo
+      - cataloged
+      - hooks_configured
+      - last_checked_at
+      properties:
+        cataloged:
+          type: boolean
+        hooks_configured:
+          type: boolean
+        last_checked_at:
+          type: string
+        repo:
+          type: string
+      additionalProperties: false
+    RepoHookRegistration:
+      type: object
+      properties:
+        events:
+          type: array
+          items:
+            type: string
+        target_url:
+          type: string
+          nullable: true
+      additionalProperties: false
+    RetryResponse:
+      type: object
+      required:
+      - message
+      - original_dispatch_id
+      - new_dispatch_id
+      properties:
+        message:
+          type: string
+        new_dispatch_id:
+          type: string
+        original_dispatch_id:
+          type: string
     StagingArtifact:
       type: object
       required:
