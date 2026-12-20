@@ -78,9 +78,10 @@ impl GossnabClient {
                 url, e
             )
         })?;
-        let body: serde_json::Value = resp.into_body().read_json().map_err(|e| {
-            format!("Resposta inválida do Gossnab ao conferir despacho: {}", e)
-        })?;
+        let body: serde_json::Value = resp
+            .into_body()
+            .read_json()
+            .map_err(|e| format!("Resposta inválida do Gossnab ao conferir despacho: {}", e))?;
         Ok(crate::cd::crate_publish::parse_dispatches_json(&body))
     }
 
