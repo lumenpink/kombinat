@@ -258,3 +258,17 @@ Orquestração em `publish_binary_to_banca` (`src/cd/banca.rs`), com o armazenam
 - **Por que resolver o `artifact_id` por `pending-cd` em vez de recebê-lo do despacho?** O despacho do Gossnab chama `kn delivery --app/--channel/--version`, sem id; mudar isso é contrato de outro repo. A leitura de pendentes já existe no cliente e casa todos os artefatos da entrega.
 - **Alternativa descartada:** avisar da falha e sair com código 0. O Gossnab marcaria o despacho como sucesso com o artefato ainda pendente na SSOT dele — a divergência que o ticket existe para eliminar. Com código não-zero, a reconciliação do Gossnab reexecuta e a notificação se completa.
 - **Resolução do Ticket #53:** `notify_deployment` corrigido e `notify_delivery_completed` em `src/cd/dispatch.rs`, chamado pelo `Commands::Delivery`; testes em `tests/deployment_notify_spec.rs`. Spec completa em `docs/specs/spec-53-notify-deployment-contrato.md`.
+
+## 19. Nome de Binário Versionado na Entrega da Pratilera (Ticket #70)
+
+### 19.1 Contrato e fluxo
+1. **Nome versionado:** a entrega `[mobile]` publica o APK assinado sob `pratilera/<app>-<versao>.apk`, com a versão canônica verbatim (`pratilera_apk_filename`/`pratilera_r2_apk_keys` em `src/cd/pratilera.rs`), e o `apkName` do `index-v1.json` referencia esse nome. Cada versão é uma URL nova.
+2. **Chave estável aposentada:** `pratilera/<app>.apk` não é mais escrita pela entrega. O resolvedor de "latest" é o índice; links diretos pro binário deixam de ser contrato — superfícies (ex.: vitrine da Banca) apontam pro índice ou pra página do app.
+3. **Cache-Control na gravação:** o binário versionado é gravado com `Cache-Control: public, max-age=31536000, immutable` (URL única, conteúdo imutável); `index-v1.json` e `index-v1.jar` — nomes estáveis por protocolo F-Droid — com `no-cache, max-age=0, must-revalidate`, para json e jar não chegarem ao cliente de gerações mistas do cache. O cabeçalho entra como header assinado na SigV4 (`sign_r2_request` com parâmetro opcional; `r2_put_object_with_cache_control` em `src/cd/r2.rs`).
+4. **Retenção delegada:** cada publicação órfã a versão anterior no bucket; a política de retenção e a remoção (inclusive dos objetos estáveis antigos) são da operação do ticket #69, não da entrega.
+
+### 19.2 Árvore de Decisão Técnica (Natasha)
+- **Por que o nome resolve, e não só o Cache-Control?** O defeito era a URL estável: com a URL igual, a CDN servia o binário anterior (max-age 14400) sob o índice que já declarava o hash novo, e o Droid-ify recusava a atualização por integridade (Lauda dev.316, 2026-12-19 e 2026-12-20). URL nova por versão elimina a classe inteira do problema.
+- **Alternativa descartada:** `versionCode` no nome do arquivo. A versão canônica já é única por publicação (gost#87); o código seria redundante e o nome deixaria de ser a identidade legível do artefato.
+- **Alternativa descartada:** versionar também o nome do índice. O protocolo F-Droid busca o índice em endereço fixo derivado do `repo.address`; a metade do índice se resolve com revalidação forçada na gravação.
+- **Resolução do Ticket #70:** `deliver_mobile_from_gambi` publica e referencia o nome versionado; testes em `tests/pratilera_r2_spec.rs` e `tests/r2_and_pages_spec.rs`. Spec completa em `docs/specs/spec-70-pratilera-binario-versionado.md`.
