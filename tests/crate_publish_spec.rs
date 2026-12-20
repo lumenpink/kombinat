@@ -404,22 +404,23 @@ impl AuthFake {
                         let head = String::from_utf8_lossy(&buf[..n]).to_string();
                         heads_c.lock().unwrap().push(head.clone());
                         let head_lower = head.to_ascii_lowercase();
-                        let (status, ctype, body): (u16, &str, Vec<u8>) =
-                            if head_lower.contains("authorization: bearer goss_svc_teste") {
-                                (
+                        let (status, ctype, body): (u16, &str, Vec<u8>) = if head_lower
+                            .contains("authorization: bearer goss_svc_teste")
+                        {
+                            (
                                     200,
                                     "application/json",
                                     br#"[{"app":"cccp","version":"0123456789abcdef0123456789abcdef01234567","kind":"publish-dev","status":"pending"}]"#
                                         .to_vec(),
                                 )
-                            } else {
-                                (
+                        } else {
+                            (
                                     200,
                                     "text/html",
                                     b"<html><head><title>Authelia</title></head><body>login</body></html>"
                                         .to_vec(),
                                 )
-                            };
+                        };
                         let resp = format!(
                             "HTTP/1.1 {} OK\r\ncontent-type: {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                             status,
@@ -458,8 +459,8 @@ impl Drop for AuthFake {
 #[test]
 fn dispatch_conference_uses_service_token() {
     let server = AuthFake::start();
-    let client = GossnabClient::new(server.base_url.clone())
-        .with_token(Some("goss_svc_teste".to_string()));
+    let client =
+        GossnabClient::new(server.base_url.clone()).with_token(Some("goss_svc_teste".to_string()));
     let dispatches = client
         .fetch_publish_dispatches("cccp")
         .expect("com token de serviço, a conferência devolve os despachos");
