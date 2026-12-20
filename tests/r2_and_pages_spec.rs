@@ -12,6 +12,7 @@ fn test_r2_sigv4_signature_is_deterministic_and_well_formed() {
         "AKIAEXAMPLE",
         "SECRETEXAMPLE",
         "20261122T100000Z",
+        None,
     )
     .expect("assinatura SigV4 deve suceder");
 
@@ -37,9 +38,48 @@ fn test_r2_sigv4_signature_is_deterministic_and_well_formed() {
         "AKIAEXAMPLE",
         "SECRETEXAMPLE",
         "20261122T100000Z",
+        None,
     )
     .unwrap();
     assert_ne!(sig.authorization, sig2.authorization);
+}
+
+#[test]
+fn test_r2_sigv4_cache_control_is_signed_when_present() {
+    let base = sign_r2_request(
+        "PUT",
+        "https://acct123.r2.cloudflarestorage.com",
+        "twolp-bucket",
+        "pratilera/index-v1.json",
+        b"{}",
+        "AKIAEXAMPLE",
+        "SECRETEXAMPLE",
+        "20261122T100000Z",
+        None,
+    )
+    .unwrap();
+    // Sem Cache-Control, os headers assinados são exatamente os de hoje
+    assert!(base.authorization.contains(
+        "SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature="
+    ));
+
+    let with_cc = sign_r2_request(
+        "PUT",
+        "https://acct123.r2.cloudflarestorage.com",
+        "twolp-bucket",
+        "pratilera/index-v1.json",
+        b"{}",
+        "AKIAEXAMPLE",
+        "SECRETEXAMPLE",
+        "20261122T100000Z",
+        Some("no-cache, max-age=0, must-revalidate"),
+    )
+    .unwrap();
+    // Com Cache-Control, ele entra nos headers assinados (ordem canônica) e muda a assinatura
+    assert!(with_cc.authorization.contains(
+        "SignedHeaders=cache-control;host;x-amz-content-sha256;x-amz-date, Signature="
+    ));
+    assert_ne!(base.authorization, with_cc.authorization);
 }
 
 #[test]
@@ -53,6 +93,7 @@ fn test_r2_sigv4_rejects_missing_credentials() {
         "",
         "",
         "20261122T100000Z",
+        None,
     );
     assert!(err.is_err());
 }
