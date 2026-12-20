@@ -56,15 +56,21 @@ Quando o Gossnab publica nova especificação, o motor de cascata do Kombinat at
 ## 5. Especificação de Publicação de APKs (Pratilera)
 
 ### 5.1 Pipeline de Assinatura e Publicação
-Para pacotes móveis Android, o Kombinat executa o fluxo:
-1. **Inspeção de Integridade:** Validação do arquivo APK (estrutura zip válida, leitura de manifest e checagem de hash SHA-256).
-2. **Assinatura de Release:** Assinatura com esquema v2/v3 através de keystore protegida localizada em `/etc/gossnab/keys/release.keystore` ou definida em variável de ambiente `PRATILERA_KEYSTORE_PATH`. Caso a ferramenta `apksigner` não esteja presente no ambiente de teste, utiliza rotina embutida com fallback seguro.
-3. **Despacho para Pratilera:** Movimentação atômica do APK assinado para o repositório (`/var/www/pratilera/repo/` ou `PRATILERA_REPO_DIR`), geração de metadados (`packages.json` / índice F-Droid compatível) com checksum SHA-256 e tamanho.
-4. **Política de Retenção Estrita:** Manter no máximo 5 versões estáveis ou 10 nightlies por aplicativo. Versões mais antigas são removidas do disco e do índice.
+Para pacotes móveis Android, o Kombinat executa o fluxo (ticket #75, desenho de 2026-12-20 — a CI roda no GitHub e em casa é só delivery):
+1. **Inspeção do assinante:** Leitura do certificado do APK recebido (`apksigner verify --print-certs`) e classificação: **fábrica** (SHA-256 do assinante = `7beec8b0a6c7946b04d538543d495a8210ad6cfc1859f42e7180bcfbd38fe582`, a constante única do módulo, a mesma gravada como `signer` no índice), **descartável** (sem assinatura ou DN `CN=Android Debug` — a saída dos builds do GitHub) ou **desconhecido** (qualquer outro assinante).
+2. **Preparo:** APK da fábrica passa **sem re-assinar** (idempotente — bytes e hash preservados). APK descartável é **zipalinhado e assinado** (`zipalign` + `apksigner sign`, esquema v2/v3) com a keystore protegida `/etc/gossnab/keys/in_twolp_release.keystore` (ou `PRATILERA_KEYSTORE_PATH`), alias `in_twolp` — a mesma que assina o `index-v1.jar`. APK de assinante **desconhecido é recusado** com `ERR_APK_SIGNER_REFUSED`: nunca é publicado nem re-assinado por cima.
+3. **Gates pré-publicação:** Antes de qualquer upload, o artefato final é re-inspecionado: assinante = fábrica; `versionName` lido do APK (aapt2) = versão canônica derivada da versão da entrega (a versão do pacote sem o sufixo nightly `-dev.<data>.<hash>` da CI); `versionCode` lido do APK = derivação canônica da versão (contador `dev.NN`; sem contador, `major*10000+minor*100+patch`). Divergiu, a delivery falha e **nada sobe**. A entrada do índice grava o **versionName lido do APK**, não a versão do pacote verbatim. Em modo real, ferramenta ausente pra um gate (`apksigner`, `zipalign`, `aapt2`) é erro ruidoso `ERR_*` — gate nunca é pulado em silêncio; o modo simulado/hermético (`KOMBINAT_SIMULATED_SIGNING`) vale só pra testes e CI sem as ferramentas.
+4. **Despacho para Pratilera:** Upload do APK assinado pro R2 (`pratilera/<app>.apk`), atualização do `index-v1.json` e do `index-v1.jar` assinado.
+5. **Política de Retenção Estrita:** Manter no máximo 5 versões estáveis ou 10 nightlies por aplicativo. Versões mais antigas são removidas do disco e do índice.
 
 ### 5.2 Árvore de Decisão Técnica (Natasha)
-- **Por que assinar no Kombinat e não no CI da Gambi?**
-  Para evitar que a chave privada de release do Android fique exposta nas esteiras de CI dos runners da Gambi. O Kombinat opera isolado com acesso exclusivo ao volume seguro `/etc/gossnab/keys`.
+- **Por que assinar no Kombinat e não na CI?**
+  Para a chave privada de release do Android nunca sair de casa. Desde 2026-12-20 a CI roda no GitHub (checks e builds) e em casa é só delivery: o build sai de lá **sem assinatura de release** — no caso do mocambo, com a assinatura descartável `debug` do AGP (mocambo#103) — e quem assina é o Kombinat, que opera isolado com acesso exclusivo ao volume seguro `/etc/gossnab/keys`.
+- **Alternativa descartada:** Subir a keystore pros Actions secrets do GitHub. Recusada na decisão de 2026-12-20: um vazamento do segredo atingiria todos os apps da loja, que compartilham o mesmo assinante.
+- **Por que não re-assinar quem já chega assinado pela fábrica?**
+  Idempotência e integridade: o APK que já carrega o assinante da fábrica é publicado byte a byte, com o hash que a origem produziu; re-assinar trocaria o artefato sem necessidade.
+- **Por que recusar assinante desconhecido em vez de assinar por cima?**
+  Assinante que não é a fábrica nem o descartável esperado do pipeline é origem não comprovada; assinar por cima lavaria a procedência. A recusa é ruidosa e nomeia o DN/digest encontrado.
 - **Alternativa descartada:** Fazer o signing em serviço separado HTTP. Descartado para manter a simplicidade do modelo Unix CLI sob demanda sem daemons adicionais.
 
 ## 6. Especificação da Banca (Cloudflare R2) e Manifesto Central
