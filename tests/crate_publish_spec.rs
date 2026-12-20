@@ -361,3 +361,134 @@ fn publish_with_dispatch_but_unknown_sha_fails_before_running() {
         "o executor nunca é invocado com SHA inválido"
     );
 }
+
+// ---------- Conferência de despacho autenticada (Ticket #73) ----------
+//
+// Em produção, os 14 primeiros despachos publish-dev morreram porque a
+// conferência era um GET sem autenticação: atrás do Authelia, a
+// resposta é a página HTML de login, não JSON. Estes testes sobem um
+// Gossnab falso que imita esse comportamento: sem o Bearer do token de
+// serviço, devolve HTML; com ele, devolve os despachos.
+
+use kombinat::gossnab::GossnabClient;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+struct AuthFake {
+    base_url: String,
+    heads: Arc<Mutex<Vec<String>>>,
+    stop: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl AuthFake {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let port = listener.local_addr().unwrap().port();
+        let heads = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let heads_c = Arc::clone(&heads);
+        let stop_c = Arc::clone(&stop);
+        let handle = std::thread::spawn(move || {
+            while !stop_c.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream
+                            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                            .ok();
+                        let mut buf = [0u8; 8192];
+                        let n = stream.read(&mut buf).unwrap_or(0);
+                        let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                        heads_c.lock().unwrap().push(head.clone());
+                        let (status, ctype, body): (u16, &str, Vec<u8>) =
+                            if head.contains("authorization: Bearer goss_svc_teste") {
+                                (
+                                    200,
+                                    "application/json",
+                                    br#"[{"app":"cccp","version":"0123456789abcdef0123456789abcdef01234567","kind":"publish-dev","status":"pending"}]"#
+                                        .to_vec(),
+                                )
+                            } else {
+                                (
+                                    200,
+                                    "text/html",
+                                    b"<html><head><title>Authelia</title></head><body>login</body></html>"
+                                        .to_vec(),
+                                )
+                            };
+                        let resp = format!(
+                            "HTTP/1.1 {} OK\r\ncontent-type: {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                            status,
+                            ctype,
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.write_all(&body);
+                        let _ = stream.flush();
+                    }
+                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            base_url: format!("http://127.0.0.1:{}", port),
+            heads,
+            stop,
+            handle: Some(handle),
+        }
+    }
+}
+
+impl Drop for AuthFake {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+#[test]
+fn dispatch_conference_uses_service_token() {
+    let server = AuthFake::start();
+    let client = GossnabClient::new(server.base_url.clone())
+        .with_token(Some("goss_svc_teste".to_string()));
+    let dispatches = client
+        .fetch_publish_dispatches("cccp")
+        .expect("com token de serviço, a conferência devolve os despachos");
+    assert_eq!(dispatches.len(), 1);
+    assert_eq!(dispatches[0].app, "cccp");
+    assert_eq!(dispatches[0].kind, "publish-dev");
+    assert_eq!(
+        dispatches[0].version,
+        "0123456789abcdef0123456789abcdef01234567"
+    );
+    let heads = server.heads.lock().unwrap();
+    assert!(
+        heads
+            .iter()
+            .any(|h| h.contains("authorization: Bearer goss_svc_teste")),
+        "o pedido tem que carregar o Bearer do token de serviço: {:?}",
+        *heads
+    );
+}
+
+#[test]
+fn dispatch_conference_without_token_reproves_on_html() {
+    let server = AuthFake::start();
+    let client = GossnabClient::new(server.base_url.clone());
+    let err = client
+        .fetch_publish_dispatches("cccp")
+        .expect_err("sem token, a resposta é o HTML do Authelia e a conferência reprova");
+    assert!(
+        err.contains("Resposta inválida do Gossnab"),
+        "o erro nomeia a resposta inválida, como em produção: {}",
+        err
+    );
+}
