@@ -631,10 +631,14 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
 
             // 1/3 — a guarda: sem despacho vivo do Gossnab, sem publish.
+            // Conferência autenticada (ticket #73): cliente do Gossnab
+            // com o token de serviço, como nas demais chamadas.
             let gossnab_url = crate::gossnab::resolve_gossnab_url(args.gossnab_url.as_deref());
-            let dispatches =
-                crate::cd::crate_publish::fetch_publish_dispatches(&gossnab_url, &name)
-                    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            let gossnab_client = crate::gossnab::GossnabClient::new(gossnab_url)
+                .with_token(std::env::var("GOSSNAB_TOKEN").ok());
+            let dispatches = gossnab_client
+                .fetch_publish_dispatches(&name)
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
             println!(
                 "  [1/3] Despacho publish-dev conferido no Gossnab ({} registro(s) do repo)",
                 dispatches.len()

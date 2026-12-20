@@ -403,8 +403,9 @@ impl AuthFake {
                         let n = stream.read(&mut buf).unwrap_or(0);
                         let head = String::from_utf8_lossy(&buf[..n]).to_string();
                         heads_c.lock().unwrap().push(head.clone());
+                        let head_lower = head.to_ascii_lowercase();
                         let (status, ctype, body): (u16, &str, Vec<u8>) =
-                            if head.contains("authorization: Bearer goss_svc_teste") {
+                            if head_lower.contains("authorization: bearer goss_svc_teste") {
                                 (
                                     200,
                                     "application/json",
@@ -471,9 +472,9 @@ fn dispatch_conference_uses_service_token() {
     );
     let heads = server.heads.lock().unwrap();
     assert!(
-        heads
-            .iter()
-            .any(|h| h.contains("authorization: Bearer goss_svc_teste")),
+        heads.iter().any(|h| h
+            .to_ascii_lowercase()
+            .contains("authorization: bearer goss_svc_teste")),
         "o pedido tem que carregar o Bearer do token de serviço: {:?}",
         *heads
     );
