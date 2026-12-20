@@ -51,6 +51,40 @@ impl GossnabClient {
         Ok(artifacts)
     }
 
+    /// Busca os despachos `publish-dev` de um repo (`GET
+    /// /api/v1/dispatches`) — a conferência de despacho do `kn publish
+    /// crate` (ticket #73). Autenticada: com o token de serviço
+    /// configurado, o pedido carrega `Authorization: Bearer`, o mesmo
+    /// padrão das demais chamadas autenticadas deste cliente. Sem
+    /// autenticação, a resposta atrás do Authelia é a página HTML de
+    /// login e a leitura de JSON falha com erro nomeado — foi assim
+    /// que os 14 primeiros despachos de produção morreram, quando a
+    /// conferência era um GET cru fora deste cliente.
+    pub fn fetch_publish_dispatches(
+        &self,
+        repo: &str,
+    ) -> Result<Vec<crate::cd::crate_publish::DispatchView>, String> {
+        let url = format!(
+            "{}/api/v1/dispatches?app={}&kind=publish-dev&limit=50",
+            self.base_url, repo
+        );
+        let mut req = ureq::get(&url).header("User-Agent", "kombinat/1.0.0");
+        if let Some(ref token) = self.token {
+            req = req.header("Authorization", &format!("Bearer {}", token));
+        }
+        let resp = req.call().map_err(|e| {
+            format!(
+                "ERR_CRATE_PUBLISH_GOSSNAB_UNREACHABLE: não foi possível conferir o despacho em {}: {}",
+                url, e
+            )
+        })?;
+        let body: serde_json::Value = resp
+            .into_body()
+            .read_json()
+            .map_err(|e| format!("Resposta inválida do Gossnab ao conferir despacho: {}", e))?;
+        Ok(crate::cd::crate_publish::parse_dispatches_json(&body))
+    }
+
     /// Dispara a reconciliação eventual no Gossnab e devolve o relatório real
     /// (`POST /api/v1/convergence/reconcile`).
     pub fn trigger_reconcile(&self) -> Result<crate::contracts::gossnab::ReconcileReport, String> {

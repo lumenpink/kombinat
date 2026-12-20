@@ -51,32 +51,6 @@ pub fn dispatch_authorizes(dispatches: &[DispatchView], repo: &str, sha: &str) -
     })
 }
 
-/// Busca os dispatches `publish-dev` de um repo na API do Gossnab.
-pub fn fetch_publish_dispatches(
-    gossnab_url: &str,
-    repo: &str,
-) -> Result<Vec<DispatchView>, String> {
-    let url = format!(
-        "{}/api/v1/dispatches?app={}&kind=publish-dev&limit=50",
-        gossnab_url.trim_end_matches('/'),
-        repo
-    );
-    let mut resp = ureq::get(&url)
-        .header("User-Agent", "kombinat/1.0.0")
-        .call()
-        .map_err(|e| {
-            format!(
-                "ERR_CRATE_PUBLISH_GOSSNAB_UNREACHABLE: não foi possível conferir o despacho em {}: {}",
-                url, e
-            )
-        })?;
-    let body: serde_json::Value = resp
-        .body_mut()
-        .read_json()
-        .map_err(|e| format!("Resposta inválida do Gossnab ao conferir despacho: {}", e))?;
-    Ok(parse_dispatches_json(&body))
-}
-
 /// Divide `dono/nome` validando a forma (um único `/`, partes não
 /// vazias, sem espaços).
 pub fn parse_repo_full_name(full: &str) -> Result<(String, String), String> {
