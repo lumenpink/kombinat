@@ -93,10 +93,7 @@ fn versao_canonica_remove_o_sufixo_nightly_da_ci() {
 
 #[test]
 fn derivacao_canonica_de_version_code() {
-    assert_eq!(
-        derive_version_code("0.3.0-dev.107+20261206.bb6dd59"),
-        107
-    );
+    assert_eq!(derive_version_code("0.3.0-dev.107+20261206.bb6dd59"), 107);
     assert_eq!(derive_version_code("1.2.3"), 10203);
 }
 
@@ -213,8 +210,7 @@ fn constante_do_assinante_da_fabrica_e_a_mesma_do_indice() {
         None,
     );
     assert_eq!(
-        index["packages"]["in.twolp.mocambo"][0]["signer"],
-        FACTORY_SIGNER_SHA256,
+        index["packages"]["in.twolp.mocambo"][0]["signer"], FACTORY_SIGNER_SHA256,
         "índice e gates leem o assinante da mesma constante"
     );
 }

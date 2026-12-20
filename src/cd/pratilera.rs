@@ -18,6 +18,363 @@ pub const PRATILERA_APK_CACHE_CONTROL: &str = "public, max-age=31536000, immutab
 /// leitura revalida na origem e json/jar não chegam de gerações mistas (spec-70).
 pub const PRATILERA_INDEX_CACHE_CONTROL: &str = "no-cache, max-age=0, must-revalidate";
 
+/// SHA-256 do certificado do assinante da fábrica (in.twolp) — fonte
+/// única do ecossistema: é o valor gravado como `signer` no índice da
+/// Pratilera e o esperado pelos gates de assinatura da delivery
+/// (kombinat#75).
+pub const FACTORY_SIGNER_SHA256: &str =
+    "7beec8b0a6c7946b04d538543d495a8210ad6cfc1859f42e7180bcfbd38fe582";
+
+/// Marca hermética que a assinatura simulada grava no artefato
+/// (`sign_apk` em modo simulado). A inspeção simulada reconhece o
+/// assinante por estas marcas: a da fábrica é esta; qualquer outra
+/// marca `--- SIGNED-BY-... ---` é assinante desconhecido.
+const SIMULATED_FACTORY_MARKER: &str = "--- SIGNED-BY-KOMBINAT-V3 ---";
+
+fn tool_available(name: &str) -> bool {
+    Command::new("which")
+        .arg(name)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn signing_simulated(config: &ApkSignatureConfig) -> bool {
+    config.simulated || env::var("KOMBINAT_SIMULATED_SIGNING").is_ok()
+}
+
+/// Assinante de um APK, do ponto de vista da delivery (kombinat#75).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApkSigner {
+    /// Assinado com a chave da fábrica (in.twolp).
+    Factory,
+    /// Sem assinatura, ou com a assinatura descartável do pipeline
+    /// (DN `CN=Android Debug` — a saída dos builds do GitHub).
+    Disposable,
+    /// Qualquer outro assinante: origem não comprovada.
+    Unknown(String),
+}
+
+/// Classifica o assinante a partir da saída de
+/// `apksigner verify --print-certs`. `verified == false` é a saída de
+/// um APK sem assinatura válida (a verificação falha) — descartável.
+pub fn classify_signer_from_certs(certs_output: &str, verified: bool) -> ApkSigner {
+    if !verified {
+        return ApkSigner::Disposable;
+    }
+    let mut dn = String::new();
+    let mut digest = String::new();
+    for line in certs_output.lines() {
+        if let Some(rest) = line.split("certificate DN:").nth(1) {
+            dn = rest.trim().to_string();
+        }
+        if let Some(rest) = line.split("certificate SHA-256 digest:").nth(1) {
+            digest = rest.trim().to_lowercase().replace([':', ' '], "");
+        }
+    }
+    if digest == FACTORY_SIGNER_SHA256 {
+        return ApkSigner::Factory;
+    }
+    if dn.contains("CN=Android Debug") {
+        return ApkSigner::Disposable;
+    }
+    let desc = if !dn.is_empty() {
+        dn
+    } else if !digest.is_empty() {
+        digest
+    } else {
+        "assinante sem DN/digest legível".to_string()
+    };
+    ApkSigner::Unknown(desc)
+}
+
+/// Inspeciona o assinante atual do APK. No modo real usa o
+/// `apksigner`; ausente, é erro ruidoso (o gate nunca é pulado em
+/// silêncio). No modo simulado, reconhece as marcas herméticas.
+pub fn inspect_apk_signer(
+    apk_path: &Path,
+    config: &ApkSignatureConfig,
+) -> Result<ApkSigner, Box<dyn std::error::Error>> {
+    if signing_simulated(config) {
+        let bytes = fs::read(apk_path)?;
+        let content = String::from_utf8_lossy(&bytes);
+        if content.contains(SIMULATED_FACTORY_MARKER) {
+            return Ok(ApkSigner::Factory);
+        }
+        if let Some(pos) = content.find("--- SIGNED-BY-") {
+            let marker: String = content[pos..].chars().take(48).collect();
+            return Ok(ApkSigner::Unknown(marker));
+        }
+        return Ok(ApkSigner::Disposable);
+    }
+
+    if !tool_available("apksigner") {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "ERR_APKSIGNER_MISSING: apksigner ausente; o gate de assinante da delivery não pode ser pulado (kombinat#75)",
+        )
+        .into());
+    }
+    let output = Command::new("apksigner")
+        .arg("verify")
+        .arg("--print-certs")
+        .arg(apk_path)
+        .output()?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    Ok(classify_signer_from_certs(&text, output.status.success()))
+}
+
+/// Versão lida de dentro do APK (aapt2 badging).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApkVersionInfo {
+    pub version_name: String,
+    pub version_code: u64,
+}
+
+/// Lê `versionName`/`versionCode` do manifesto do APK via `aapt2`.
+/// No modo simulado não há badging legível: devolve `Ok(None)` e o
+/// gate de versão é exercido sobre os fatos quando eles existem. No
+/// modo real, ferramenta ausente ou badging ilegível é erro ruidoso.
+pub fn inspect_apk_version(
+    apk_path: &Path,
+    config: &ApkSignatureConfig,
+) -> Result<Option<ApkVersionInfo>, Box<dyn std::error::Error>> {
+    if signing_simulated(config) {
+        return Ok(None);
+    }
+    if !tool_available("aapt2") {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "ERR_AAPT2_MISSING: aapt2 ausente; o gate de versão canônica da delivery não pode ser pulado (kombinat#75)",
+        )
+        .into());
+    }
+    let output = Command::new("aapt2")
+        .arg("dump")
+        .arg("badging")
+        .arg(apk_path)
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "ERR_APK_BADGING_UNREADABLE: aapt2 não conseguiu ler o manifesto do APK (kombinat#75)",
+        )
+        .into());
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let first = stdout.lines().next().unwrap_or("");
+    let name = first
+        .split("versionName='")
+        .nth(1)
+        .and_then(|rest| rest.split('\'').next())
+        .filter(|n| !n.is_empty());
+    let code = first
+        .split("versionCode='")
+        .nth(1)
+        .and_then(|rest| rest.split('\'').next())
+        .and_then(|raw| raw.parse::<u64>().ok());
+    match (name, code) {
+        (Some(n), Some(c)) => Ok(Some(ApkVersionInfo {
+            version_name: n.to_string(),
+            version_code: c,
+        })),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "ERR_APK_BADGING_UNREADABLE: badging sem versionName/versionCode legíveis (kombinat#75)",
+        )
+        .into()),
+    }
+}
+
+/// Versão canônica de uma entrega: a versão do pacote sem o sufixo
+/// nightly que a CI acrescenta (`-dev.<data>.<hash>`, ex.:
+/// `0.3.0-dev.107+20261206.bb6dd59-dev.20261214.1df334a` →
+/// `0.3.0-dev.107+20261206.bb6dd59`). Sem o sufixo, a própria versão.
+pub fn canonical_version_of(package_version: &str) -> String {
+    if let Some(idx) = package_version.rfind("-dev.") {
+        let base = &package_version[..idx];
+        let rest = &package_version[idx + 5..];
+        let mut parts = rest.splitn(2, '.');
+        let date = parts.next().unwrap_or("");
+        let hash = parts.next().unwrap_or("");
+        if !base.is_empty()
+            && date.len() == 8
+            && date.chars().all(|c| c.is_ascii_digit())
+            && !hash.is_empty()
+            && hash.chars().all(|c| c.is_ascii_alphanumeric())
+        {
+            return base.to_string();
+        }
+    }
+    package_version.to_string()
+}
+
+/// Derivação canônica do `versionCode` a partir da versão (gost#87):
+/// o contador `dev.NN`; sem contador, `major*10000+minor*100+patch`;
+/// sem nenhum dos dois, 1.
+pub fn derive_version_code(version: &str) -> u64 {
+    if let Some(after_dev) = version.split("-dev.").nth(1) {
+        let digits: String = after_dev
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if let Ok(code) = digits.parse::<u64>()
+            && code > 0
+        {
+            return code;
+        }
+    }
+
+    let core = version.split(['-', '+']).next().unwrap_or("");
+    let mut parts = core.split('.').filter_map(|p| p.parse::<u64>().ok());
+    if let (Some(maj), Some(min), Some(pat)) = (parts.next(), parts.next(), parts.next()) {
+        let code = maj * 10_000 + min * 100 + pat;
+        if code > 0 {
+            return code;
+        }
+    }
+
+    1
+}
+
+/// Gate de versão da delivery (kombinat#75): o `versionName` do APK
+/// tem que ser a versão canônica da entrega e o `versionCode`, a
+/// derivação canônica dela. Divergiu, erro ruidoso nomeado.
+pub fn gate_apk_version(
+    info: &ApkVersionInfo,
+    delivery_version: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let canonical = canonical_version_of(delivery_version);
+    if info.version_name != canonical {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "ERR_APK_VERSION_MISMATCH: versionName do APK ('{}') != versão canônica da entrega ('{}') (kombinat#75)",
+                info.version_name, canonical
+            ),
+        )
+        .into());
+    }
+    let expected_code = derive_version_code(&canonical);
+    if info.version_code != expected_code {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "ERR_APK_VERSION_CODE_MISMATCH: versionCode do APK ('{}') != derivação canônica da versão ('{}') (kombinat#75)",
+                info.version_code, expected_code
+            ),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Assina um APK descartável com a chave da fábrica: no modo real,
+/// `zipalign` antes do `apksigner` (via `sign_apk`); ferramentas
+/// ausentes são erro ruidoso. No modo simulado, a assinatura hermética
+/// do próprio `sign_apk`.
+fn sign_with_factory_key(
+    apk_path: &Path,
+    config: &ApkSignatureConfig,
+    simulated: bool,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    if simulated {
+        return sign_apk(apk_path, config);
+    }
+    if !tool_available("apksigner") {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "ERR_APKSIGNER_MISSING: apksigner ausente; a delivery não assina sem ele (kombinat#75)",
+        )
+        .into());
+    }
+    if !tool_available("zipalign") {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "ERR_ZIPALIGN_MISSING: zipalign ausente; a delivery não assina sem alinhar antes (kombinat#75)",
+        )
+        .into());
+    }
+    let file_stem = apk_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("app");
+    let aligned_path = apk_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!("{}-aligned.apk", file_stem));
+    let status = Command::new("zipalign")
+        .arg("-f")
+        .arg("-p")
+        .arg("4")
+        .arg(apk_path)
+        .arg(&aligned_path)
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other(
+            "ERR_ZIPALIGN_FAILED: zipalign falhou ao alinhar o APK (kombinat#75)",
+        )
+        .into());
+    }
+    sign_apk(&aligned_path, config)
+}
+
+/// Preparo da delivery da Pratilera (kombinat#75): garante que o APK
+/// que vai subir carrega a assinatura da fábrica e a versão canônica.
+///
+/// - Assinante da fábrica → devolve o próprio APK, intocado
+///   (idempotente).
+/// - Sem assinatura ou com a descartável do pipeline → zipalign +
+///   apksigner com a keystore do servidor.
+/// - Qualquer outro assinante → `ERR_APK_SIGNER_REFUSED`, sem
+///   publicar nem re-assinar por cima.
+///
+/// Depois do preparo, re-inspeciona o artefato final: assinante tem
+/// que ser o da fábrica e, com o badging legível, `versionName` e
+/// `versionCode` têm que conferir com a canônica da entrega. Devolve
+/// o caminho final e a versão lida do APK (quando legível).
+pub fn prepare_apk_for_delivery(
+    apk_path: &Path,
+    delivery_version: &str,
+    config: &ApkSignatureConfig,
+) -> Result<(PathBuf, Option<ApkVersionInfo>), Box<dyn std::error::Error>> {
+    let simulated = signing_simulated(config);
+    let final_path = match inspect_apk_signer(apk_path, config)? {
+        ApkSigner::Factory => apk_path.to_path_buf(),
+        ApkSigner::Unknown(desc) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "ERR_APK_SIGNER_REFUSED: APK assinado por '{desc}'; a delivery só aceita a assinatura da fábrica ou a descartável do pipeline (kombinat#75)"
+                ),
+            )
+            .into());
+        }
+        ApkSigner::Disposable => sign_with_factory_key(apk_path, config, simulated)?,
+    };
+
+    match inspect_apk_signer(&final_path, config)? {
+        ApkSigner::Factory => {}
+        outro => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "ERR_APK_SIGNER_GATE: assinante final inesperado ({outro:?}); só a fábrica publica na Pratilera (kombinat#75)"
+                ),
+            )
+            .into());
+        }
+    }
+
+    let info = inspect_apk_version(&final_path, config)?;
+    if let Some(ref version_info) = info {
+        gate_apk_version(version_info, delivery_version)?;
+    }
+
+    Ok((final_path, info))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApkSignatureConfig {
     pub keystore_path: PathBuf,
@@ -155,7 +512,8 @@ pub fn sign_apk(
 
     // Fallback hermético de assinatura determinística
     let mut signed_data = bytes;
-    signed_data.extend_from_slice(b"\n--- SIGNED-BY-KOMBINAT-V3 ---");
+    signed_data.extend_from_slice(b"\n");
+    signed_data.extend_from_slice(SIMULATED_FACTORY_MARKER.as_bytes());
     fs::write(&output_path, signed_data)?;
 
     Ok(output_path)
@@ -215,8 +573,8 @@ pub fn build_pratilera_index_v1(
         "minSdkVersion": min_sdk,
         "targetSdkVersion": target_sdk,
         "packageName": app_id,
-        "sig": "7beec8b0a6c7946b04d538543d495a82",
-        "signer": "7beec8b0a6c7946b04d538543d495a8210ad6cfc1859f42e7180bcfbd38fe582",
+        "sig": &FACTORY_SIGNER_SHA256[..32],
+        "signer": FACTORY_SIGNER_SHA256,
         "size": apk_size,
         "versionCode": version_code,
         "versionName": version
@@ -445,35 +803,20 @@ pub fn resolve_apk_version_code(apk_path: &Path, version: &str) -> u64 {
         }
     }
 
-    if let Some(after_dev) = version.split("-dev.").nth(1) {
-        let digits: String = after_dev
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect();
-        if let Ok(code) = digits.parse::<u64>()
-            && code > 0
-        {
-            return code;
-        }
-    }
-
-    let core = version.split(['-', '+']).next().unwrap_or("");
-    let mut parts = core.split('.').filter_map(|p| p.parse::<u64>().ok());
-    if let (Some(maj), Some(min), Some(pat)) = (parts.next(), parts.next(), parts.next()) {
-        let code = maj * 10_000 + min * 100 + pat;
-        if code > 0 {
-            return code;
-        }
-    }
-
-    1
+    derive_version_code(version)
 }
 
 /// Orquestra a entrega completa de `[mobile]` no R2:
 /// 1. Baixa APK dos pacotes genéricos da Gambi;
-/// 2. Assina o APK com `apksigner`;
+/// 2. Prepara o APK (kombinat#75): garante a assinatura da fábrica —
+///    quem já a tem passa intocado; quem veio sem ela ou com a
+///    descartável do pipeline é zipalinhado e assinado com a keystore
+///    do servidor; assinante desconhecido é recusado — e confere os
+///    gates de assinante e de versão canônica. Nada sobe reprovado;
 /// 3. Faz upload de `pratilera/<app>-<versao>.apk` no R2 (`twolp-bucket`) com
-///    `Cache-Control` imutável — nome versionado, spec-70;
+///    `Cache-Control` imutável — nome versionado, spec-70; a versão do
+///    nome e do índice é a lida de dentro do APK (canônica), quando o
+///    badging é legível;
 /// 4. Carrega `pratilera/index-v1.json` do R2, atualiza a entrada do app
 ///    (apontando pro nome versionado) e sobe de volta com revalidação forçada;
 /// 5. Empacota e assina `pratilera/index-v1.jar` e sobe no R2, também com
@@ -513,17 +856,26 @@ pub fn deliver_mobile_from_gambi(
         .download_to_dir(&apk_name, tmp.path())
         .map_err(io::Error::other)?;
 
-    // 1. Assina o APK
-    let signed_apk = sign_apk(&downloaded_apk, sig_cfg)?;
+    // 1. Prepara o APK: assinatura da fábrica garantida e gates
+    //    conferidos antes de qualquer upload (kombinat#75).
+    let (signed_apk, apk_info) = prepare_apk_for_delivery(&downloaded_apk, version, sig_cfg)?;
     let signed_bytes = fs::read(&signed_apk)?;
     let mut hasher = Sha256::new();
     hasher.update(&signed_bytes);
     let apk_hash = format!("{:x}", hasher.finalize());
     let apk_size = signed_bytes.len() as u64;
 
+    // A versão pública do artefato é a canônica lida de dentro do APK
+    // (badging), quando legível — é ela que nomeia o arquivo e entra
+    // no índice. Sem badging, vale a versão da entrega, como antes.
+    let public_version = apk_info
+        .as_ref()
+        .map(|info| info.version_name.clone())
+        .unwrap_or_else(|| version.to_string());
+
     // 2. Upload para twolp-bucket/pratilera/<app>-<versao>.apk (nome versionado)
-    let versioned_apk_name = pratilera_apk_filename(app, version);
-    for r2_key in pratilera_r2_apk_keys(app, version) {
+    let versioned_apk_name = pratilera_apk_filename(app, &public_version);
+    for r2_key in pratilera_r2_apk_keys(app, &public_version) {
         r2_put_object_with_cache_control(
             r2_cfg,
             &r2_key,
@@ -540,11 +892,14 @@ pub fn deliver_mobile_from_gambi(
             None => None,
         };
 
-    let version_code = resolve_apk_version_code(&signed_apk, version);
+    let version_code = apk_info
+        .as_ref()
+        .map(|info| info.version_code)
+        .unwrap_or_else(|| resolve_apk_version_code(&signed_apk, version));
     let updated_index = build_pratilera_index_v1(
         app_id,
         app,
-        version,
+        &public_version,
         &versioned_apk_name,
         &apk_hash,
         apk_size,
