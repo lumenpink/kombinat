@@ -59,9 +59,10 @@ fn test_r2_sigv4_cache_control_is_signed_when_present() {
     )
     .unwrap();
     // Sem Cache-Control, os headers assinados são exatamente os de hoje
-    assert!(base.authorization.contains(
-        "SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature="
-    ));
+    assert!(
+        base.authorization
+            .contains("SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=")
+    );
 
     let with_cc = sign_r2_request(
         "PUT",
@@ -76,9 +77,11 @@ fn test_r2_sigv4_cache_control_is_signed_when_present() {
     )
     .unwrap();
     // Com Cache-Control, ele entra nos headers assinados (ordem canônica) e muda a assinatura
-    assert!(with_cc.authorization.contains(
-        "SignedHeaders=cache-control;host;x-amz-content-sha256;x-amz-date, Signature="
-    ));
+    assert!(
+        with_cc.authorization.contains(
+            "SignedHeaders=cache-control;host;x-amz-content-sha256;x-amz-date, Signature="
+        )
+    );
     assert_ne!(base.authorization, with_cc.authorization);
 }
 

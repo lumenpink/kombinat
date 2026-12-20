@@ -7,7 +7,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::cd::banca::BancaConfig;
-use crate::cd::r2::{r2_get_object, r2_put_object};
+use crate::cd::r2::{r2_get_object, r2_put_object_with_cache_control};
+
+/// `Cache-Control` do binário versionado: a URL é única por versão e o conteúdo
+/// nunca muda sob ela, então o cache longo trabalha a favor (spec-70).
+pub const PRATILERA_APK_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
+
+/// `Cache-Control` dos arquivos do índice: o nome é estável por protocolo
+/// (F-Droid busca `index-v1.json`/`index-v1.jar` em endereço fixo), então cada
+/// leitura revalida na origem e json/jar não chegam de gerações mistas (spec-70).
+pub const PRATILERA_INDEX_CACHE_CONTROL: &str = "no-cache, max-age=0, must-revalidate";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApkSignatureConfig {
@@ -399,9 +408,20 @@ fn crc_checksum(data: &[u8]) -> u32 {
     !crc
 }
 
-/// Retorna as chaves R2 onde o APK assinado deve ser gravado (`pratilera/<app>.apk`).
-pub fn pratilera_r2_apk_keys(app: &str) -> [String; 1] {
-    [format!("pratilera/{app}.apk")]
+/// Nome do arquivo do APK publicado: `<app>-<versao>.apk`, com a versão canônica
+/// verbatim — única por publicação (gost#87), é a identidade do artefato (spec-70).
+pub fn pratilera_apk_filename(app: &str, version: &str) -> String {
+    format!("{app}-{version}.apk")
+}
+
+/// Retorna as chaves R2 onde o APK assinado deve ser gravado
+/// (`pratilera/<app>-<versao>.apk`). A chave estável `pratilera/<app>.apk` não é
+/// mais escrita pela entrega: o resolvedor de "latest" é o índice (spec-70).
+pub fn pratilera_r2_apk_keys(app: &str, version: &str) -> [String; 1] {
+    [format!(
+        "pratilera/{}",
+        pratilera_apk_filename(app, version)
+    )]
 }
 
 /// Resolve o `versionCode` do APK via `aapt2` (se disponível) ou fallback determinístico pela versão.
@@ -452,9 +472,12 @@ pub fn resolve_apk_version_code(apk_path: &Path, version: &str) -> u64 {
 /// Orquestra a entrega completa de `[mobile]` no R2:
 /// 1. Baixa APK dos pacotes genéricos da Gambi;
 /// 2. Assina o APK com `apksigner`;
-/// 3. Faz upload de `pratilera/<app>.apk` no R2 (`twolp-bucket`);
-/// 4. Carrega `pratilera/index-v1.json` do R2, atualiza a entrada do app e sobe de volta;
-/// 5. Empacota e assina `pratilera/index-v1.jar` e sobe no R2.
+/// 3. Faz upload de `pratilera/<app>-<versao>.apk` no R2 (`twolp-bucket`) com
+///    `Cache-Control` imutável — nome versionado, spec-70;
+/// 4. Carrega `pratilera/index-v1.json` do R2, atualiza a entrada do app
+///    (apontando pro nome versionado) e sobe de volta com revalidação forçada;
+/// 5. Empacota e assina `pratilera/index-v1.jar` e sobe no R2, também com
+///    revalidação forçada.
 #[allow(clippy::too_many_arguments)]
 pub fn deliver_mobile_from_gambi(
     gambi_base_url: &str,
@@ -498,14 +521,15 @@ pub fn deliver_mobile_from_gambi(
     let apk_hash = format!("{:x}", hasher.finalize());
     let apk_size = signed_bytes.len() as u64;
 
-    // 2. Upload para twolp-bucket/pratilera/<app>.apk
-    let canonical_apk_name = format!("{}.apk", app);
-    for r2_key in pratilera_r2_apk_keys(app) {
-        r2_put_object(
+    // 2. Upload para twolp-bucket/pratilera/<app>-<versao>.apk (nome versionado)
+    let versioned_apk_name = pratilera_apk_filename(app, version);
+    for r2_key in pratilera_r2_apk_keys(app, version) {
+        r2_put_object_with_cache_control(
             r2_cfg,
             &r2_key,
             &signed_bytes,
             "application/vnd.android.package-archive",
+            Some(PRATILERA_APK_CACHE_CONTROL),
         )?;
     }
 
@@ -521,7 +545,7 @@ pub fn deliver_mobile_from_gambi(
         app_id,
         app,
         version,
-        &canonical_apk_name,
+        &versioned_apk_name,
         &apk_hash,
         apk_size,
         version_code,
@@ -531,23 +555,25 @@ pub fn deliver_mobile_from_gambi(
     );
 
     let index_bytes = serde_json::to_vec_pretty(&updated_index)?;
-    r2_put_object(
+    r2_put_object_with_cache_control(
         r2_cfg,
         "pratilera/index-v1.json",
         &index_bytes,
         "application/json",
+        Some(PRATILERA_INDEX_CACHE_CONTROL),
     )?;
 
     // 4. Empacota e assina index-v1.jar e sobe no R2
     let jar_bytes = package_and_sign_jar_file(&index_bytes, sig_cfg)?;
-    r2_put_object(
+    r2_put_object_with_cache_control(
         r2_cfg,
         "pratilera/index-v1.jar",
         &jar_bytes,
         "application/java-archive",
+        Some(PRATILERA_INDEX_CACHE_CONTROL),
     )?;
 
-    Ok(canonical_apk_name)
+    Ok(versioned_apk_name)
 }
 
 /// Publica o APK assinado no diretório da Pratilera e atualiza packages.json (legado/local)

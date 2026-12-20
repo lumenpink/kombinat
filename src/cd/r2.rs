@@ -79,6 +79,10 @@ pub struct SigV4Headers {
 }
 
 /// Gera cabeçalhos assinados AWS SigV4 (região `auto`, serviço `s3`) para Cloudflare R2.
+///
+/// Quando `cache_control` é `Some`, o cabeçalho `Cache-Control` entra nos headers
+/// assinados (ordem canônica: `cache-control` antes de `host`) e passa a valer como
+/// metadado do objeto gravado. Sem ele, a assinatura é idêntica à histórica.
 #[allow(clippy::too_many_arguments)]
 pub fn sign_r2_request(
     method: &str,
@@ -89,6 +93,7 @@ pub fn sign_r2_request(
     access_key_id: &str,
     secret_access_key: &str,
     amz_date: &str,
+    cache_control: Option<&str>,
 ) -> Result<SigV4Headers, String> {
     if access_key_id.trim().is_empty() || secret_access_key.trim().is_empty() {
         return Err("Credenciais R2_ACCESS_KEY_ID ou R2_SECRET_ACCESS_KEY ausentes".to_string());
@@ -114,11 +119,22 @@ pub fn sign_r2_request(
     let region = "auto";
     let service = "s3";
 
-    let canonical_headers = format!(
-        "host:{}\nx-amz-content-sha256:{}\nx-amz-date:{}\n",
-        host, payload_hash, amz_date
-    );
-    let signed_headers = "host;x-amz-content-sha256;x-amz-date";
+    let (canonical_headers, signed_headers) = match cache_control {
+        Some(cc) => (
+            format!(
+                "cache-control:{}\nhost:{}\nx-amz-content-sha256:{}\nx-amz-date:{}\n",
+                cc, host, payload_hash, amz_date
+            ),
+            "cache-control;host;x-amz-content-sha256;x-amz-date",
+        ),
+        None => (
+            format!(
+                "host:{}\nx-amz-content-sha256:{}\nx-amz-date:{}\n",
+                host, payload_hash, amz_date
+            ),
+            "host;x-amz-content-sha256;x-amz-date",
+        ),
+    };
 
     let canonical_request = format!(
         "{}\n{}\n\n{}\n{}\n{}",
@@ -162,6 +178,18 @@ pub fn r2_put_object(
     data: &[u8],
     content_type: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    r2_put_object_with_cache_control(cfg, object_key, data, content_type, None)
+}
+
+/// PUT no R2 gravando `Cache-Control` como metadado do objeto, quando informado.
+/// O cabeçalho faz parte da assinatura SigV4 (ver `sign_r2_request`).
+pub fn r2_put_object_with_cache_control(
+    cfg: &BancaConfig,
+    object_key: &str,
+    data: &[u8],
+    content_type: &str,
+    cache_control: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let amz_date = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
     let sig = sign_r2_request(
         "PUT",
@@ -172,16 +200,20 @@ pub fn r2_put_object(
         &cfg.access_key_id,
         &cfg.secret_access_key,
         &amz_date,
+        cache_control,
     )
     .map_err(io::Error::other)?;
 
-    let resp = ureq::put(&sig.url)
+    let mut req = ureq::put(&sig.url)
         .header("Host", &sig.host)
         .header("x-amz-date", &sig.amz_date)
         .header("x-amz-content-sha256", &sig.payload_hash)
         .header("Authorization", &sig.authorization)
-        .header("Content-Type", content_type)
-        .send(data)?;
+        .header("Content-Type", content_type);
+    if let Some(cc) = cache_control {
+        req = req.header("Cache-Control", cc);
+    }
+    let resp = req.send(data)?;
 
     let code = resp.status().as_u16();
     if code == 200 || code == 201 || code == 204 {
@@ -205,6 +237,7 @@ pub fn r2_get_object(
         &cfg.access_key_id,
         &cfg.secret_access_key,
         &amz_date,
+        None,
     )
     .map_err(io::Error::other)?;
 
@@ -245,6 +278,7 @@ pub fn r2_delete_object(
         &cfg.access_key_id,
         &cfg.secret_access_key,
         &amz_date,
+        None,
     )
     .map_err(io::Error::other)?;
 

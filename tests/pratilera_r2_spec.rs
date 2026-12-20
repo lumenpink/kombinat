@@ -78,10 +78,7 @@ fn test_pratilera_apk_filename_is_versioned() {
 #[test]
 fn test_pratilera_r2_apk_keys_versioned_name_under_prefix() {
     let keys = pratilera_r2_apk_keys("lauda", "0.6.0-dev.316+20261219.09c8663");
-    assert_eq!(
-        keys,
-        ["pratilera/lauda-0.6.0-dev.316+20261219.09c8663.apk"]
-    );
+    assert_eq!(keys, ["pratilera/lauda-0.6.0-dev.316+20261219.09c8663.apk"]);
 }
 
 #[test]
@@ -110,7 +107,9 @@ fn test_pratilera_index_references_versioned_apk_name() {
     );
 
     let packages = index_json["packages"].as_object().expect("packages object");
-    let entries = packages["in.twolp.lauda"].as_array().expect("entries array");
+    let entries = packages["in.twolp.lauda"]
+        .as_array()
+        .expect("entries array");
     assert_eq!(
         entries[0]["apkName"],
         "lauda-0.6.0-dev.316+20261219.09c8663.apk"
@@ -122,7 +121,10 @@ fn test_pratilera_index_references_versioned_apk_name() {
 #[test]
 fn test_pratilera_cache_control_policies() {
     // Binário versionado: URL única por versão, conteúdo imutável — cache longo a favor
-    assert_eq!(PRATILERA_APK_CACHE_CONTROL, "public, max-age=31536000, immutable");
+    assert_eq!(
+        PRATILERA_APK_CACHE_CONTROL,
+        "public, max-age=31536000, immutable"
+    );
     // Índice: nome estável por protocolo — revalidação obrigatória a cada leitura
     assert_eq!(
         PRATILERA_INDEX_CACHE_CONTROL,
