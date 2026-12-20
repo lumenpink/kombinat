@@ -119,6 +119,57 @@ fn test_pratilera_index_references_versioned_apk_name() {
 }
 
 #[test]
+fn test_pratilera_index_update_preserves_other_apps() {
+    // Índice existente com outro app e com a entrada estável antiga do lauda
+    let existing = serde_json::json!({
+        "repo": {"name": "A Pratilera (Banca 2lp)", "address": "https://pratilera.2lp.in", "timestamp": 1, "version": 20},
+        "requests": {"install": [], "uninstall": []},
+        "apps": [
+            {"packageName": "in.twolp.mocambo", "name": "mocambo", "lastUpdated": 1, "suggestedVersionCode": "107"},
+            {"packageName": "in.twolp.lauda", "name": "lauda", "lastUpdated": 1, "suggestedVersionCode": "315"}
+        ],
+        "packages": {
+            "in.twolp.mocambo": [{"apkName": "mocambo.apk", "versionName": "0.3.0-dev.107", "versionCode": 107}],
+            "in.twolp.lauda": [{"apkName": "lauda.apk", "versionName": "0.6.0-dev.315", "versionCode": 315}]
+        }
+    });
+
+    let updated = build_pratilera_index_v1(
+        "in.twolp.lauda",
+        "lauda",
+        "0.6.0-dev.316+20261219.09c8663",
+        "lauda-0.6.0-dev.316+20261219.09c8663.apk",
+        "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+        1234567,
+        316,
+        26,
+        34,
+        Some(&existing),
+    );
+
+    let packages = updated["packages"].as_object().expect("packages object");
+    // O outro app fica intacto
+    assert_eq!(packages["in.twolp.mocambo"][0]["apkName"], "mocambo.apk");
+    assert_eq!(packages["in.twolp.mocambo"][0]["versionCode"], 107);
+    // A entrada do app entregue é substituída pela versionada (não acumula a estável)
+    let lauda_entries = packages["in.twolp.lauda"]
+        .as_array()
+        .expect("entries array");
+    assert_eq!(lauda_entries.len(), 1);
+    assert_eq!(
+        lauda_entries[0]["apkName"],
+        "lauda-0.6.0-dev.316+20261219.09c8663.apk"
+    );
+    // O app no índice aponta pro versionCode novo
+    let apps = updated["apps"].as_array().expect("apps array");
+    let lauda_app = apps
+        .iter()
+        .find(|a| a["packageName"] == "in.twolp.lauda")
+        .expect("app lauda");
+    assert_eq!(lauda_app["suggestedVersionCode"], "316");
+}
+
+#[test]
 fn test_pratilera_cache_control_policies() {
     // Binário versionado: URL única por versão, conteúdo imutável — cache longo a favor
     assert_eq!(
