@@ -61,7 +61,33 @@ fn classifica_assinatura_debug_como_descartavel() {
 #[test]
 fn classifica_terceiro_como_desconhecido() {
     match classify_signer_from_certs(CERTS_TERCEIRO, true) {
-        ApkSigner::Unknown(desc) => assert!(desc.contains("Loja Alheia") || desc.contains("bbbb")),
+        ApkSigner::Unknown(desc) => assert!(
+            desc.contains("Loja Alheia"),
+            "com DN presente, a descrição é o DN do assinante: {desc}"
+        ),
+        outro => panic!("esperado Unknown, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn classifica_desconhecido_sem_dn_usa_o_digest() {
+    let so_digest = "Signer #1 certificate SHA-256 digest: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    match classify_signer_from_certs(so_digest, true) {
+        ApkSigner::Unknown(desc) => assert!(
+            desc.starts_with("cccc"),
+            "sem DN, a descrição é o digest do certificado: {desc}"
+        ),
+        outro => panic!("esperado Unknown, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn classifica_desconhecido_sem_dn_nem_digest_explica() {
+    match classify_signer_from_certs("Verifies\n", true) {
+        ApkSigner::Unknown(desc) => assert!(
+            desc.contains("sem DN/digest"),
+            "sem DN nem digest, a descrição explica a ausência: {desc}"
+        ),
         outro => panic!("esperado Unknown, veio {outro:?}"),
     }
 }
