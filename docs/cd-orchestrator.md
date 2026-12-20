@@ -211,7 +211,7 @@ Orquestração em `publish_binary_to_banca` (`src/cd/banca.rs`), com o armazenam
 
 ### 15.1 Contrato e Fluxo
 1. **Subcomando:** `kn publish crate --repo <dono>/<nome> --sha <sha40> [--forge <url>] [--gossnab-url <url>]` — exatamente os argumentos que o despacho do gossnab#94 emite.
-2. **Guarda de despacho:** antes de qualquer efeito, o Kombinat consulta `GET <gossnab>/api/v1/dispatches?app=<nome>&kind=publish-dev` e só prossegue com um despacho vivo (`pending`/`running`) de `version` igual ao SHA pedido. Sem despacho correspondente — ou com o Gossnab inalcançável — recusa com `ERR_CRATE_PUBLISH_NO_DISPATCH` (fail-closed): sem despacho, sem publish.
+2. **Guarda de despacho:** antes de qualquer efeito, o Kombinat consulta `GET <gossnab>/api/v1/dispatches?app=<nome>&kind=publish-dev` e só prossegue com um despacho vivo (`pending`/`running`) de `version` igual ao SHA pedido. Sem despacho correspondente — ou com o Gossnab inalcançável — recusa com `ERR_CRATE_PUBLISH_NO_DISPATCH` (fail-closed): sem despacho, sem publish. A consulta é **autenticada**: passa pelo `GossnabClient` com o token de serviço (`GOSSNAB_TOKEN`, esquema Bearer), o mesmo cliente das demais chamadas ao Gossnab (correção do ticket #73 — sem autenticação, a resposta é a página HTML do Authelia e a conferência aborta com erro de parse, nunca com a lista de despachos).
 3. **Checkout exato:** clone completo do repo na Gambi, `git checkout <sha>` e conferência `git rev-parse HEAD == <sha>`. SHA inexistente ou divergente falha sem publicar nada.
 4. **Publish sem reteste:** `cargo publish --no-verify --registry gambi` na raiz do checkout. O `--no-verify` é seguro porque os checks verdes do GitHub aprovaram aquele SHA; o Kombinat publica o SHA testado, não outro.
 
@@ -219,6 +219,7 @@ Orquestração em `publish_binary_to_banca` (`src/cd/banca.rs`), com o armazenam
 - **Por que consultar o despacho em vez de confiar no chamador?** Para invocação manual ou agendada não virar publish sem checks verdes; a consulta é barata e a API já existia.
 - **Alternativa descartada:** clone raso da branch padrão. O SHA despachado pode não ser a ponta da branch; clone completo garante o objeto.
 - **Resolução do Ticket #58:** módulo `src/cd/crate_publish.rs` com guarda, checkout e publish atrás de executor injetável; testes em `tests/crate_publish_spec.rs` com repo local de verdade e executor falso que observa o `HEAD` no instante do publish.
+- **Por que a conferência de despacho passa pelo `GossnabClient` autenticado (Ticket #73)?** A implementação original buscava os despachos com um GET cru, sem token: atrás do Authelia, a resposta era HTML e os 14 primeiros despachos `publish-dev` de produção morreram todos com "Resposta inválida do Gossnab ao conferir despacho". *Alternativa descartada:* tratar a resposta HTML como "sem despacho" — esconderia a causa e manteria o fail silencioso; o erro nomeado continua existindo para resposta inválida, mas o caminho normal agora é o cliente autenticado, e nenhum caminho de conferência sem autenticação resta no fluxo de publish.
 
 ## 16. Redistribuição de Artefatos das Releases do GitHub (Ticket #59)
 
