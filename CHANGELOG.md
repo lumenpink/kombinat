@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **cd:** delivery de site com Worker a partir do manifesto `ci_ready`: com `manifest_url` no `[sites]` do `delivery.toml`, o `kn delivery` confere o despacho `cd` vivo no Gossnab (app + SHA do manifesto), baixa o bundle da `location` com digest sha256 conferido e publica o Worker completo (módulo + assets) via API da Cloudflare; sem `manifest_url`, segue o caminho do registo genérico (closes #77 - ph9)
 - **ci:** espelho de checks no GitHub Actions (`.github/workflows/ci.yml` só com o job de checks equivalente ao canônico, com guarda de `server_url`) e imagem do `publish-nightly` servida pelo GHCR (`ghcr.io/lumenpink/gost-ci-cross:latest`); publish/CD segue exclusivo da Gambi, contrato em `docs/ci-e-espelho-github.md` (closes #65 - ph9)
 - **cd:** cascata sem verificação local por compilação: o bump vira branch + PR na forja e mergeia via API só com o verde lido no run; vermelho fica aberto e visível, sem push direto na main (closes #60 - ph9)
 - **cd:** `kn redistribute --repo <dono>/<nome> --channel <dev|stable>` — busca artefatos compilados nas releases públicas do GitHub (estável na tag, dev na prerelease rolante) e redistribui pra Banca e pra Pratilera pelos destinos do `delivery.toml`, com idempotência por versão + SHA-256 (closes #59 - ph9)
