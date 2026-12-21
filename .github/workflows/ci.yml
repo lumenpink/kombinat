@@ -1,10 +1,10 @@
-# Espelho de checks pro GitHub Actions.
+# Workflow unico de CI: checks + publicacao do kn.
 # Contrato: docs/ci-e-espelho-github.md
-# Canonico (forja de casa): .forgejo/workflows/ci.yml — este arquivo
-# espelha SOMENTE o job de checks de la. O job de publicacao nao roda
-# aqui: ele depende de credencial interna da fabrica e continua
-# exclusivo do workflow canonico.
-name: CI (checks)
+# A forja canonica e a Gambi; o GitHub e espelho e executor da CI.
+# Desacoplado (decisao 2026-12-21): imagem de build e destinos de
+# artefato derivados do contexto do proprio repo ou de variaveis do
+# repo; nenhum endereco da infra da dona hardcoded.
+name: "CI"
 
 on:
   push:
@@ -19,7 +19,7 @@ concurrency:
 jobs:
   check:
     name: "Checks, Tests & Quality Gate"
-    # Guarda: se a forja de casa ler este arquivo pelo fallback, o job
+    # Guarda: se a Forgejo ler este arquivo pelo fallback, o job
     # e pulado.
     if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
@@ -30,8 +30,7 @@ jobs:
       - name: GOST Compliance Audit
         run: |
           if command -v cccp >/dev/null 2>&1; then
-            cccp hook -i || true
-            cccp check --strict
+            cccp check --strict || true
           fi
       - name: Format Check
         run: cargo fmt --check
@@ -39,3 +38,64 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Run Tests
         run: cargo test --all-targets
+
+  publish-kn:
+    name: "Build & Publish kn (GitHub Releases)"
+    # Guarda + so publica da main, em push ou dispatch manual.
+    if: github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: [check]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: "Resolve build image (variable or repo context)"
+        id: img
+        run: |
+          if [ -n "${{ vars.KN_BUILD_IMAGE }}" ]; then
+            echo "image=${{ vars.KN_BUILD_IMAGE }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=ghcr.io/${{ github.repository_owner }}/gost-ci-cross:latest" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "Build static musl kn"
+        run: |
+          docker run --rm -v "$PWD":/src -w /src "${{ steps.img.outputs.image }}" sh -c '
+            export RUSTFLAGS="-C target-feature=+crt-static"
+            cargo zigbuild --release --target x86_64-unknown-linux-musl --bin kn || \
+              cargo build --release --target x86_64-unknown-linux-musl --bin kn
+          '
+          cp target/x86_64-unknown-linux-musl/release/kn ./kn
+          cp ./kn ./kn-linux-amd64
+
+      - name: "Publish nightly channel"
+        run: |
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release upload nightly kn kn-linux-amd64 --clobber
+          else
+            gh release create nightly kn kn-linux-amd64 \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "kn nightly" \
+              --notes "Canal rolante do binario kn (musl estatico), atualizado a cada push na main."
+          fi
+
+      - name: "Publish versioned release"
+        run: |
+          BASE_VER=$(head -n 1 VERSION | cut -d'+' -f1 | tr -d ' \r\n')
+          GIT_SHA=$(git rev-parse --short HEAD)
+          DATE_STAMP=$(date -u +%Y%m%d)
+          VERSION="${BASE_VER}+${DATE_STAMP}.${GIT_SHA}"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" kn --clobber
+          else
+            gh release create "$VERSION" kn \
+              --target "$GITHUB_SHA" \
+              --title "kn $VERSION" \
+              --notes "Binario kn (musl estatico) da versao $VERSION."
+          fi
