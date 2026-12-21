@@ -865,13 +865,17 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                         )
                         .into());
                     }
-                    let bundle_bytes =
-                        crate::cd::site_bundle::download_bundle(&manifest.site.location)
-                            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+                    // Download em streaming pra ficheiro temporário
+                    // (§22): bundle real passa dos 10 MiB do limite
+                    // implícito do cliente HTTP — nada de bundle
+                    // inteiro em RAM.
                     let tmp = tempfile::tempdir()?;
+                    let bundle_file = tmp.path().join("bundle.download");
+                    crate::cd::site_bundle::download_bundle(&manifest.site.location, &bundle_file)
+                        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
                     let site_name = s.name.clone();
-                    let rep = crate::cd::site_bundle::dispatch_site_bundle(
-                        &bundle_bytes,
+                    let rep = crate::cd::site_bundle::dispatch_site_bundle_file(
+                        &bundle_file,
                         &manifest,
                         tmp.path(),
                         &|layout| match &layout.worker {

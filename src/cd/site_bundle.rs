@@ -15,6 +15,7 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::cd::crate_publish::DispatchView;
@@ -126,13 +127,9 @@ pub fn cd_dispatch_authorizes(dispatches: &[DispatchView], app: &str, sha: &str)
     })
 }
 
-/// Confere o SHA-256 dos bytes do bundle contra o `digest` do
-/// manifesto. Divergiu, `ERR_SITE_BUNDLE_DIGEST_MISMATCH` — e nada
-/// publica.
-pub fn verify_bundle_digest(bytes: &[u8], digest: &str) -> Result<(), String> {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    let actual = format!("sha256:{:x}", hasher.finalize());
+/// Compara o digest calculado com o `digest` do manifesto.
+/// Divergiu, `ERR_SITE_BUNDLE_DIGEST_MISMATCH` — e nada publica.
+fn check_bundle_digest(actual: &str, digest: &str) -> Result<(), String> {
     if actual == digest {
         Ok(())
     } else {
@@ -141,6 +138,36 @@ pub fn verify_bundle_digest(bytes: &[u8], digest: &str) -> Result<(), String> {
             digest, actual
         ))
     }
+}
+
+/// Confere o SHA-256 dos bytes do bundle contra o `digest` do
+/// manifesto. Divergiu, `ERR_SITE_BUNDLE_DIGEST_MISMATCH` — e nada
+/// publica.
+pub fn verify_bundle_digest(bytes: &[u8], digest: &str) -> Result<(), String> {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let actual = format!("sha256:{:x}", hasher.finalize());
+    check_bundle_digest(&actual, digest)
+}
+
+/// Confere o SHA-256 de um ficheiro contra o `digest` do manifesto,
+/// lendo em blocos — o ficheiro nunca é carregado inteiro em RAM.
+fn verify_bundle_file_digest(path: &Path, digest: &str) -> Result<(), String> {
+    let mut file = fs::File::open(path)
+        .map_err(|e| format!("Falha ao abrir o bundle em {:?}: {}", path, e))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("Falha ao ler o bundle em {:?}: {}", path, e))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let actual = format!("sha256:{:x}", hasher.finalize());
+    check_bundle_digest(&actual, digest)
 }
 
 /// Baixa o manifesto `ci_ready` publicado na URL padronizada.
@@ -159,8 +186,13 @@ pub fn fetch_ci_ready_manifest(manifest_url: &str) -> Result<Value, String> {
         .map_err(|e| format!("ERR_SITE_MANIFEST_INVALID_JSON: manifesto ilegível: {}", e))
 }
 
-/// Baixa os bytes do bundle da `location` do manifesto.
-pub fn download_bundle(location: &str) -> Result<Vec<u8>, String> {
+/// Baixa o bundle da `location` do manifesto em streaming pra
+/// `dest` (contrato §22): grava o corpo em blocos, sem carregar o
+/// bundle em RAM e sem o limite implícito de 10 MiB do
+/// `read_to_vec()` do ureq — bundles reais passam disso (o da Banca
+/// tem ~47 MiB). Devolve o SHA-256 calculado sobre o stream, na
+/// forma `sha256:<hex>` do manifesto.
+pub fn download_bundle(location: &str, dest: &Path) -> Result<String, String> {
     let mut resp = ureq::get(location)
         .header("User-Agent", "kombinat/1.0.0")
         .call()
@@ -177,9 +209,31 @@ pub fn download_bundle(location: &str) -> Result<Vec<u8>, String> {
             resp.status()
         ));
     }
-    resp.body_mut()
-        .read_to_vec()
-        .map_err(|e| format!("Falha ao ler os bytes do bundle de {}: {}", location, e))
+    let mut out = fs::File::create(dest).map_err(|e| {
+        format!(
+            "ERR_SITE_BUNDLE_WRITE_FAILED: falha ao criar o ficheiro do bundle em {:?}: {}",
+            dest, e
+        )
+    })?;
+    let mut reader = resp.body_mut().as_reader();
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("Falha ao ler os bytes do bundle de {}: {}", location, e))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        out.write_all(&buf[..n]).map_err(|e| {
+            format!(
+                "ERR_SITE_BUNDLE_WRITE_FAILED: falha ao gravar o bundle em {:?}: {}",
+                dest, e
+            )
+        })?;
+    }
+    Ok(format!("sha256:{:x}", hasher.finalize()))
 }
 
 /// Configuração do Worker derivada do `wrangler.jsonc` do bundle.
@@ -412,6 +466,20 @@ pub fn inspect_site_bundle(unpacked: &Path) -> Result<SiteBundleLayout, String> 
     Ok(SiteBundleLayout { assets_dir, worker })
 }
 
+/// Cauda comum do despacho: desempacota o tarball já posto no
+/// staging, inspeciona o layout e entrega ao publicador.
+fn unpack_inspect_publish(
+    tarball_path: &Path,
+    staging_dir: &Path,
+    publish: &dyn Fn(&SiteBundleLayout) -> Result<PagesDeploymentReport, String>,
+) -> Result<PagesDeploymentReport, String> {
+    let unpacked_dir = staging_dir.join("unpacked_bundle");
+    crate::cd::staging::unpack_site_tarball(tarball_path, &unpacked_dir)?;
+
+    let layout = inspect_site_bundle(&unpacked_dir)?;
+    publish(&layout)
+}
+
 /// Orquestra a delivery de site do manifesto: confere o digest,
 /// desempacota, inspeciona o layout e entrega ao publicador. O
 /// publicador é injetável — produção publica via API da Cloudflare;
@@ -430,9 +498,30 @@ pub fn dispatch_site_bundle(
     fs::write(&tarball_path, bundle_bytes)
         .map_err(|e| format!("Falha ao gravar o bundle em {:?}: {}", tarball_path, e))?;
 
-    let unpacked_dir = staging_dir.join("unpacked_bundle");
-    crate::cd::staging::unpack_site_tarball(&tarball_path, &unpacked_dir)?;
+    unpack_inspect_publish(&tarball_path, staging_dir, publish)
+}
 
-    let layout = inspect_site_bundle(&unpacked_dir)?;
-    publish(&layout)
+/// Orquestra a delivery a partir do ficheiro do bundle baixado em
+/// streaming (§22): confere o digest lendo o ficheiro em blocos —
+/// nunca o carrega em RAM —, copia-o pro staging e segue a mesma
+/// cauda do despacho em memória.
+pub fn dispatch_site_bundle_file(
+    bundle_path: &Path,
+    manifest: &CiReadyManifest,
+    staging_dir: &Path,
+    publish: &dyn Fn(&SiteBundleLayout) -> Result<PagesDeploymentReport, String>,
+) -> Result<PagesDeploymentReport, String> {
+    verify_bundle_file_digest(bundle_path, &manifest.site.digest)?;
+
+    fs::create_dir_all(staging_dir)
+        .map_err(|e| format!("Falha ao criar staging {:?}: {}", staging_dir, e))?;
+    let tarball_path = staging_dir.join(&manifest.site.name);
+    fs::copy(bundle_path, &tarball_path).map_err(|e| {
+        format!(
+            "Falha ao copiar o bundle de {:?} para {:?}: {}",
+            bundle_path, tarball_path, e
+        )
+    })?;
+
+    unpack_inspect_publish(&tarball_path, staging_dir, publish)
 }

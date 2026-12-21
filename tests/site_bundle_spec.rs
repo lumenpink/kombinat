@@ -8,8 +8,8 @@ use flate2::write::GzEncoder;
 use kombinat::cd::crate_publish::{DispatchView, parse_dispatches_json};
 use kombinat::cd::pages::{CloudflarePagesConfig, WorkerScript, build_worker_put_body};
 use kombinat::cd::site_bundle::{
-    cd_dispatch_authorizes, dispatch_site_bundle, parse_ci_ready_manifest, parse_wrangler_config,
-    verify_bundle_digest,
+    cd_dispatch_authorizes, dispatch_site_bundle, dispatch_site_bundle_file, download_bundle,
+    parse_ci_ready_manifest, parse_wrangler_config, verify_bundle_digest,
 };
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -267,6 +267,178 @@ fn test_dispatch_site_bundle_static_site_without_worker() {
     .expect("site estático deve publicar pelo caminho de assets");
     assert_eq!(report.files_count, 1);
     let _ = fs::metadata(tmp.path());
+}
+
+// ---------- Ticket #84: download do bundle em streaming ----------
+// O caminho antigo (`read_to_vec()` do ureq) aborta corpos acima de
+// 10 MiB — o bundle real da Banca tem ~47 MiB (tulipa-infra#274).
+// Contrato do §22 de docs/cd-orchestrator.md: streaming pra ficheiro
+// temporário, digest calculado sobre o stream, sem teto implícito.
+//
+// Mutação dirigida (ph7), 3/3 mortos:
+// - download de volta ao `read_to_vec()`: o teste >10 MiB falha com
+//   o erro literal de produção ("larger than request limit:
+//   10485760");
+// - `check_bundle_digest` sempre Ok: os três testes de mismatch
+//   (bytes, ficheiro e verify) falham;
+// - stream sem alimentar o hasher: os testes de download e de
+//   ponta a ponta por ficheiro falham na conferência do digest.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+
+/// Serve UMA resposta HTTP fixa (status + corpo) em 127.0.0.1 e
+/// devolve a URL. Hermético: nenhuma rede externa.
+fn serve_once(status: u16, body: Vec<u8>) -> String {
+    // O download de teste é local: fora do proxy da VM, se houver.
+    // SAFETY: processo de teste, escrita única e idempotente antes
+    // de qualquer download; nenhum outro fio lê estas variáveis com
+    // expectativa de valor diferente.
+    unsafe {
+        std::env::set_var("NO_PROXY", "127.0.0.1,localhost");
+        std::env::set_var("no_proxy", "127.0.0.1,localhost");
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        if let Ok(mut s) = listener.accept().map(|(s, _)| s) {
+            // Lê o pedido até ao fim dos cabeçalhos.
+            let mut req = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                match s.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => req.extend_from_slice(&buf[..n]),
+                }
+            }
+            let reason = if status == 200 { "OK" } else { "Erro" };
+            let head = format!(
+                "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                status,
+                reason,
+                body.len()
+            );
+            let _ = s.write_all(head.as_bytes());
+            let _ = s.write_all(&body);
+            let _ = s.flush();
+        }
+    });
+    format!("http://{}/site.tar.gz", addr)
+}
+
+/// Bytes pseudo-aleatórios determinísticos (LCG): incompressíveis,
+/// pra um tar.gz de teste passar dos 10 MiB no fio e em disco.
+fn lcg_bytes(n: usize) -> Vec<u8> {
+    let mut state: u64 = 0x853c_49e6_748f_ea9b;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        out.push((state >> 33) as u8);
+    }
+    out
+}
+
+const DEZ_MIB: usize = 10 * 1024 * 1024;
+
+#[test]
+fn test_download_bundle_streams_body_larger_than_10_mib() {
+    let body = lcg_bytes(DEZ_MIB + 1024 * 1024);
+    let expected = format!("sha256:{}", sha256_hex(&body));
+    let url = serve_once(200, body.clone());
+
+    let tmp = tempdir().unwrap();
+    let dest = tmp.path().join("bundle.download");
+    let digest = download_bundle(&url, &dest).expect("bundle >10 MiB deve baixar em streaming");
+    assert_eq!(digest, expected, "digest calculado sobre o stream");
+    assert_eq!(
+        fs::metadata(&dest).unwrap().len() as usize,
+        body.len(),
+        "ficheiro temporário carrega o corpo inteiro"
+    );
+}
+
+#[test]
+fn test_download_bundle_http_error_is_named() {
+    let url = serve_once(500, b"falha interna".to_vec());
+    let tmp = tempdir().unwrap();
+    let dest = tmp.path().join("bundle.download");
+    let err = download_bundle(&url, &dest).expect_err("HTTP 500 deve recusar o download");
+    assert!(
+        err.contains("ERR_SITE_BUNDLE_UNREACHABLE"),
+        "erro nomeado: {err}"
+    );
+}
+
+#[test]
+fn test_dispatch_site_bundle_file_end_to_end_over_10_mib() {
+    // Bundle real (tar.gz) com um ficheiro incompressível dentro:
+    // o .tar.gz em si passa dos 10 MiB, como o da Banca (~47 MiB).
+    let big = lcg_bytes(DEZ_MIB + 512 * 1024);
+    let bundle = build_bundle(&[
+        ("site/index.html", b"<html>banca</html>"),
+        ("site/big.bin", &big),
+        ("src/worker.js", b"export default { fetch() {} }"),
+        ("wrangler.jsonc", WRANGLER.as_bytes()),
+    ]);
+    assert!(
+        bundle.len() > DEZ_MIB,
+        "o bundle de teste tem de passar dos 10 MiB: {}",
+        bundle.len()
+    );
+    let digest = format!("sha256:{}", sha256_hex(&bundle));
+    let manifest = parse_ci_ready_manifest(&manifest_json(&digest)).unwrap();
+
+    let url = serve_once(200, bundle);
+    let tmp = tempdir().unwrap();
+    let downloaded = tmp.path().join("bundle.download");
+    let got = download_bundle(&url, &downloaded).expect("download em streaming");
+    assert_eq!(got, digest);
+
+    let staging = tmp.path().join("staging");
+    let report = dispatch_site_bundle_file(&downloaded, &manifest, &staging, &|layout| {
+        let big_path = layout.assets_dir.join("big.bin");
+        assert_eq!(
+            fs::metadata(&big_path).unwrap().len() as usize,
+            big.len(),
+            "o ficheiro grande sobrevive à extração"
+        );
+        let cfg = CloudflarePagesConfig {
+            account_id: String::new(),
+            api_token: String::new(),
+            simulated: true,
+        };
+        let worker = layout.worker.as_ref().expect("bundle com Worker");
+        kombinat::cd::pages::publish_worker_site(
+            "banca",
+            &layout.assets_dir,
+            &worker.to_script(),
+            &cfg,
+        )
+        .map_err(|e| e.to_string())
+    })
+    .expect("delivery a partir do ficheiro deve concluir");
+    assert_eq!(report.project_name, "banca");
+}
+
+#[test]
+fn test_dispatch_site_bundle_file_digest_mismatch_publishes_nothing() {
+    let bundle = build_bundle(&[("site/index.html", b"<html>x</html>")]);
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().join("bundle.tar.gz");
+    fs::write(&path, &bundle).unwrap();
+    let manifest =
+        parse_ci_ready_manifest(&manifest_json(&format!("sha256:{}", "0".repeat(64)))).unwrap();
+    let staging = tmp.path().join("staging");
+    let called = RefCell::new(false);
+    let err = dispatch_site_bundle_file(&path, &manifest, &staging, &|_layout| {
+        *called.borrow_mut() = true;
+        unreachable!("digest divergente não pode chegar ao publicador")
+    })
+    .expect_err("digest divergente deve recusar");
+    assert!(err.contains("ERR_SITE_BUNDLE_DIGEST_MISMATCH"), "{err}");
+    assert!(!*called.borrow());
 }
 
 #[test]
