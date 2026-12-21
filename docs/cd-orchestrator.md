@@ -298,3 +298,26 @@ Orquestração em `publish_binary_to_banca` (`src/cd/banca.rs`), com o armazenam
 - **Alternativa descartada:** receber o manifesto por argumento novo no `kn delivery`. O despacho do Gossnab já emite os argumentos atuais e o manifesto publicado na URL padronizada é a fonte que a recuperação do próprio Gossnab usa — um canal só, sem contrato novo entre os repos.
 - **Alternativa descartada:** continuar com `wrangler deploy` num job qualquer. Foi o desenho do banca#93 dentro da CI da forja; com o `.forgejo/workflows/` aposentado, a publicação é da delivery, via API, com o mesmo efeito (módulo + assets).
 - **Resolução do Ticket #77:** módulo `src/cd/site_bundle.rs` (manifesto, guarda, digest, desempacotamento e orquestração com publicador injetável), publicação de Worker em `src/cd/pages.rs` (`publish_worker_site` + construtor puro do corpo multipart), consulta de despachos `cd` no `GossnabClient`; testes herméticos em `tests/site_bundle_spec.rs` e `tests/pages_spec.rs`.
+
+## 21. Curadoria da Banca pós-Forgejo Actions (Ticket #78)
+
+### 21.1 Árvore de Decisão (Natasha)
+
+O aposentado `curate-and-deploy` (`.forgejo/workflows/dispatch.yml` da Banca) reagia a `repository_dispatch: release-published` e corria o `banca_pipeline.py` na CI da forja, commitando os JSONs do catálogo de volta na main da Banca. Com o Actions da Gambi desligado, release nova de app não atualizava o catálogo servido pelo Worker. A decisão:
+
+- **Gatilho: o Kombinat encadeia a curadoria ao fim da própria delivery que mexeu no catálogo.** Quem publica binário (`[binaries]`) ou APK (`[mobile]`) de um app no `kn delivery` dispara, na mesma execução e depois do sucesso da frente, a curadoria daquele (app, canal, versão). *Alternativa descartada:* o Gossnab despachar uma curadoria separada — exigiria kind e contrato novos no Gossnab para um fato que o Kombinat já tem na mão ao fim da delivery; o encadeamento mantém um executor só e a idempotência num lugar só. *Alternativa descartada:* ressuscitar um dispatch na forja — o Actions da Gambi está aposentado por decisão da casa.
+- **Executor: o Kombinat, correndo a receita declarada da própria Banca.** A lógica de catálogo (auditoria, retenção, manifestos) vive no repo da Banca (`scripts/banca_pipeline.py` e as libs irmãs) e é a SSOT do formato — o Kombinat não porta essa lógica pra Rust. Ele clona `lumen/banca` na main, monta o payload da publicação (app, canal, versão, assets com filename e sha256 lidos dos pacotes da Gambi), corre a receita no checkout e integra o resultado por **branch + PR + merge via API** (a maquinaria da cascata, §17) — nunca push direto na main. O merge na Banca dispara a CI dela, o `ci_ready` e a delivery de site do §20: o catálogo atualizado chega à ponta pelo caminho normal.
+- **Idempotência:** livro-razão JSON da curadoria por (app, canal, versão) — reexecutar a mesma delivery não abre segundo PR nem duplica a versão no catálogo (a própria receita também é idempotente por versão; o livro torna a não-duplicação observável antes do clone).
+- **Falha ruidosa:** erro de receita, de clone ou de PR volta como erro nomeado `ERR_CURATION_*` e saída não-zero da delivery (a frente que publicou não é revertida, mas a execução não se declara concluída) — o mesmo tratamento da notificação de deployment do §18. Nada de curadoria falhada em silêncio.
+
+### 21.2 Contrato e Fluxo
+
+1. **Comando:** a curadoria roda encadeada no `kn delivery --app <app>` após as frentes `[binaries]`/`[mobile]`, e isolada pelo subcomando `kn curate --app <app> --channel <canal> --version <versão>` (mesma função, para reprocessamento manual idempotente).
+2. **Payload:** `{app, channel, version, commit, repo_slug: "lumen/<app>", assets: [{filename, sha256, url}]}` — montado por `build_pipeline_payload` em `src/cd/curation.rs`; os assets vêm da listagem de pacotes da Gambi do (app, versão), com sha256 calculado dos bytes.
+3. **Receita:** no checkout de `lumen/banca`, `python3 scripts/banca_pipeline.py --payload-file <payload> --catalog site/downloads/catalog.json`, sem token de forja (a abertura de issue de falha da receita é da via antiga; aqui quem reporta é o Kombinat, pelo erro nomeado e pelo evento de deployment).
+4. **Integração:** diff em `site/downloads/` → branch `curadoria/<app>-<versão>` → PR na Gambi → merge só com o verde lido no run (maquinaria da cascata). Sem diff, sem PR: a curadoria declara "nada a integrar".
+5. **Livro-razão:** caminho por `KOMBINAT_CURATION_LEDGER` ou `<dir>/.kombinat-curation.json`; registo só depois da integração confirmada (ou da declaração de nada a integrar).
+
+### 21.3 Resolução
+
+Módulo `src/cd/curation.rs` (payload, livro-razão, executor com receita e forja injetáveis) e subcomando `kn curate` + encadeamento no `kn delivery` em `src/cli.rs`; testes herméticos em `tests/curation_spec.rs` com repo local de verdade e forja falsa.
