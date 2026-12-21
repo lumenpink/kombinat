@@ -268,3 +268,27 @@ fn test_dispatch_site_bundle_static_site_without_worker() {
     assert_eq!(report.files_count, 1);
     let _ = fs::metadata(tmp.path());
 }
+
+#[test]
+fn test_worker_put_body_without_run_worker_first_has_no_assets_config() {
+    // Mutação dirigida (ph7): mapear run_worker_first: false como
+    // ausente — ou injetar config sem declaração — tem de falhar.
+    let script = WorkerScript {
+        module_name: "worker.js".to_string(),
+        source: "export default {}".to_string(),
+        compatibility_date: None,
+        compatibility_flags: vec![],
+        run_worker_first: None,
+        bindings: vec![],
+    };
+    let body = build_worker_put_body(&script, "jwt", "----B");
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains("\"config\""), "corpo: {text}");
+    assert!(text.contains("\"compatibility_date\":\"2024-09-23\""), "corpo: {text}");
+
+    let cfg = parse_wrangler_config(
+        r#"{ "name": "x", "main": "worker.js", "assets": { "directory": "./site" } }"#,
+    )
+    .expect("wrangler sem run_worker_first é válido");
+    assert_eq!(cfg.run_worker_first, None);
+}
