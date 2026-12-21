@@ -284,7 +284,10 @@ fn test_worker_put_body_without_run_worker_first_has_no_assets_config() {
     let body = build_worker_put_body(&script, "jwt", "----B");
     let text = String::from_utf8_lossy(&body);
     assert!(!text.contains("\"config\""), "corpo: {text}");
-    assert!(text.contains("\"compatibility_date\":\"2024-09-23\""), "corpo: {text}");
+    assert!(
+        text.contains("\"compatibility_date\":\"2024-09-23\""),
+        "corpo: {text}"
+    );
 
     let cfg = parse_wrangler_config(
         r#"{ "name": "x", "main": "worker.js", "assets": { "directory": "./site" } }"#,
