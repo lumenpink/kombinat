@@ -218,3 +218,18 @@ fn test_integrate_curation_pending_ci_leaves_pr_open_loudly() {
     .expect("CI pendente não é erro de integração — é PR aberto visível");
     assert_eq!(outcome, CurationOutcome::PrOpened { pr: 7 });
 }
+
+#[test]
+fn test_run_curation_pr_opened_is_not_recorded() {
+    // PR aberto aguardando verde não é curadoria concluída: o
+    // livro não regista, para a próxima execução retentar a
+    // integração (mutação dirigida da ph7).
+    let tmp = tempdir().unwrap();
+    let mut ledger = CurationLedger::load(&tmp.path().join("l3.json")).unwrap();
+    let outcome = run_curation(&req(), &mut ledger, &|_r| {
+        Ok(CurationOutcome::PrOpened { pr: 9 })
+    })
+    .unwrap();
+    assert_eq!(outcome, CurationOutcome::PrOpened { pr: 9 });
+    assert!(!ledger.contains(&curation_key(&req())));
+}
