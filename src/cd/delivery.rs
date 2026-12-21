@@ -44,6 +44,7 @@ struct RawSitesSection {
     pub domain: Option<String>,
     pub dir: Option<String>,
     pub target: Option<String>,
+    pub manifest_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
@@ -96,6 +97,10 @@ pub struct SitesDelivery {
     pub domain: Option<String>,
     pub dir: String,
     pub target: String,
+    /// URL padronizada do manifesto `ci_ready` (ticket #77):
+    /// presente, a frente de sites entrega pelo manifesto; ausente,
+    /// segue no bundle do registo genérico da Gambi.
+    pub manifest_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +166,7 @@ impl DeliveryConfig {
             domain: s.domain,
             dir: s.dir.unwrap_or_else(|| "site".to_string()),
             target: s.target.unwrap_or_else(|| "cloudflare-pages".to_string()),
+            manifest_url: s.manifest_url.filter(|u| !u.trim().is_empty()),
         });
 
         let services = raw.services.map(|s| ServicesDelivery {

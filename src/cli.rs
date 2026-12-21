@@ -798,7 +798,69 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
 
             if let Some(ref s) = config.sites {
                 let pages_cfg = crate::cd::pages::CloudflarePagesConfig::from_env();
-                if let Some(ref app_name) = args.app {
+                if let (Some(manifest_url), Some(app_name)) = (&s.manifest_url, &args.app) {
+                    // Frente de sites do manifesto ci_ready (ticket
+                    // #77): guarda de despacho cd no Gossnab antes
+                    // de qualquer byte — sem despacho correspondente
+                    // ao SHA do manifesto, sem delivery.
+                    let gossnab_url =
+                        crate::gossnab::resolve_gossnab_url(args.gossnab_url.as_deref());
+                    let gossnab_client = crate::gossnab::GossnabClient::new(gossnab_url)
+                        .with_token(std::env::var("GOSSNAB_TOKEN").ok());
+                    let manifest_body =
+                        crate::cd::site_bundle::fetch_ci_ready_manifest(manifest_url)
+                            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+                    let manifest = crate::cd::site_bundle::parse_ci_ready_manifest(&manifest_body)
+                        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+                    let dispatches = gossnab_client
+                        .fetch_cd_dispatches(app_name)
+                        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+                    if !crate::cd::site_bundle::cd_dispatch_authorizes(
+                        &dispatches,
+                        app_name,
+                        &manifest.sha,
+                    ) {
+                        return Err(format!(
+                            "ERR_SITE_DELIVERY_NO_DISPATCH: nenhum despacho cd vivo do Gossnab para {} @ {} — sem despacho, sem delivery",
+                            app_name, manifest.sha
+                        )
+                        .into());
+                    }
+                    let bundle_bytes =
+                        crate::cd::site_bundle::download_bundle(&manifest.site.location)
+                            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+                    let tmp = tempfile::tempdir()?;
+                    let site_name = s.name.clone();
+                    let rep = crate::cd::site_bundle::dispatch_site_bundle(
+                        &bundle_bytes,
+                        &manifest,
+                        tmp.path(),
+                        &|layout| match &layout.worker {
+                            Some(worker) => crate::cd::pages::publish_worker_site(
+                                &site_name,
+                                &layout.assets_dir,
+                                &worker.to_script(),
+                                &pages_cfg,
+                            )
+                            .map_err(|e| e.to_string()),
+                            None => crate::cd::pages::publish_pages_site(
+                                &site_name,
+                                &layout.assets_dir,
+                                "main",
+                                &pages_cfg,
+                            )
+                            .map_err(|e| e.to_string()),
+                        },
+                    )
+                    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+                    println!(
+                        "  ✓ Site '{}' publicado do manifesto ci_ready @ {} ({} arquivos): {}",
+                        s.name,
+                        &manifest.sha[..12],
+                        rep.files_count,
+                        rep.url
+                    );
+                } else if let Some(ref app_name) = args.app {
                     let version = args.version.as_deref().unwrap_or("nightly");
                     let bundle_name = format!(
                         "{}.tar.gz",
