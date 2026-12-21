@@ -274,6 +274,15 @@ fn test_dispatch_site_bundle_static_site_without_worker() {
 // 10 MiB — o bundle real da Banca tem ~47 MiB (tulipa-infra#274).
 // Contrato do §22 de docs/cd-orchestrator.md: streaming pra ficheiro
 // temporário, digest calculado sobre o stream, sem teto implícito.
+//
+// Mutação dirigida (ph7), 3/3 mortos:
+// - download de volta ao `read_to_vec()`: o teste >10 MiB falha com
+//   o erro literal de produção ("larger than request limit:
+//   10485760");
+// - `check_bundle_digest` sempre Ok: os três testes de mismatch
+//   (bytes, ficheiro e verify) falham;
+// - stream sem alimentar o hasher: os testes de download e de
+//   ponta a ponta por ficheiro falham na conferência do digest.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
