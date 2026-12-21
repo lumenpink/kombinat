@@ -148,8 +148,137 @@ pub fn publish_pages_site(
     }
 }
 
+/// O script de um Worker com assets: módulo principal e as
+/// definições derivadas do `wrangler.jsonc` (Ticket #77).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerScript {
+    pub module_name: String,
+    pub source: String,
+    pub compatibility_date: Option<String>,
+    pub compatibility_flags: Vec<String>,
+    pub run_worker_first: Option<bool>,
+    pub bindings: Vec<serde_json::Value>,
+}
+
+/// Constrói o corpo multipart do PUT de um Worker completo
+/// (módulo + assets): parte `metadata` (jwt da sessão de assets,
+/// compatibilidade, bindings e `assets.config`) e a parte do
+/// módulo principal como `application/javascript+module`.
+/// Função pura — é o que os testes herméticos conferem.
+pub fn build_worker_put_body(script: &WorkerScript, assets_jwt: &str, boundary: &str) -> Vec<u8> {
+    let mut metadata = serde_json::json!({
+        "main_module": script.module_name,
+        "compatibility_date": script.compatibility_date.clone().unwrap_or_else(|| "2024-09-23".to_string()),
+        "assets": { "jwt": assets_jwt }
+    });
+    if !script.compatibility_flags.is_empty() {
+        metadata["compatibility_flags"] = serde_json::json!(script.compatibility_flags);
+    }
+    if let Some(rwf) = script.run_worker_first {
+        metadata["assets"]["config"] = serde_json::json!({ "run_worker_first": rwf });
+    }
+    if !script.bindings.is_empty() {
+        metadata["bindings"] = serde_json::json!(script.bindings);
+    }
+    let metadata_str = serde_json::to_string(&metadata).unwrap_or_default();
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n{m}\r\n",
+            b = boundary,
+            m = metadata_str
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"{n}\"; filename=\"{n}\"\r\nContent-Type: application/javascript+module\r\n\r\n",
+            b = boundary,
+            n = script.module_name
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(script.source.as_bytes());
+    body.extend_from_slice(format!("\r\n--{}--\r\n", boundary).as_bytes());
+    body
+}
+
+/// Publica um Worker completo (script + assets) via Workers
+/// Static Assets API (Ticket #77): sessão de assets, upload dos
+/// buckets e o PUT com o módulo. Em modo simulado constrói o
+/// mesmo corpo e devolve o relatório sem rede.
+pub fn publish_worker_site(
+    script_name: &str,
+    dir_path: &Path,
+    script: &WorkerScript,
+    config: &CloudflarePagesConfig,
+) -> Result<PagesDeploymentReport, Box<dyn std::error::Error>> {
+    let assets = collect_site_assets(dir_path)?;
+    if assets.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Diretório de site vazio: nenhum asset para despachar",
+        )
+        .into());
+    }
+    let total_bytes: u64 = assets.iter().map(|a| a.size_bytes).sum();
+    let files_count = assets.len();
+
+    if config.simulated {
+        let boundary = format!("----KombinatWorkerDeploy{}", uuid::Uuid::new_v4().simple());
+        let _body = build_worker_put_body(script, "simulated-jwt", &boundary);
+        return Ok(PagesDeploymentReport {
+            project_name: script_name.to_string(),
+            files_count,
+            total_bytes,
+            url: format!("https://{}.workers.dev", script_name),
+        });
+    }
+
+    if config.account_id.is_empty() || config.api_token.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Credenciais CLOUDFLARE_ACCOUNT_ID ou CLOUDFLARE_API_TOKEN ausentes",
+        )
+        .into());
+    }
+
+    let completion_jwt = upload_workers_assets_jwt(script_name, dir_path, &assets, config)?;
+    let deploy_url = format!(
+        "https://api.cloudflare.com/client/v4/accounts/{}/workers/scripts/{}",
+        config.account_id, script_name
+    );
+    let boundary = format!("----KombinatWorkerDeploy{}", uuid::Uuid::new_v4().simple());
+    let body = build_worker_put_body(script, &completion_jwt, &boundary);
+    let resp = ureq::put(&deploy_url)
+        .header("Authorization", &format!("Bearer {}", config.api_token))
+        .header(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={}", boundary),
+        )
+        .send(&body)
+        .map_err(|e| {
+            io::Error::other(format!("Falha ao publicar Worker '{}': {}", script_name, e))
+        })?;
+    if resp.status().as_u16() >= 300 {
+        return Err(io::Error::other(format!(
+            "Cloudflare Workers PUT '{}' retornou HTTP {}",
+            script_name,
+            resp.status()
+        ))
+        .into());
+    }
+
+    Ok(PagesDeploymentReport {
+        project_name: script_name.to_string(),
+        files_count,
+        total_bytes,
+        url: format!("https://{}.workers.dev", script_name),
+    })
+}
+
 /// Publica site estático via Cloudflare Workers Static Assets API (upload-session -> upload buckets -> PUT script).
-fn publish_workers_static_assets(
+fn upload_workers_assets_jwt(
     script_name: &str,
     dir_path: &Path,
     assets: &[SiteAsset],
@@ -257,6 +386,17 @@ fn publish_workers_static_assets(
             }
         }
     }
+
+    Ok(completion_jwt)
+}
+
+fn publish_workers_static_assets(
+    script_name: &str,
+    dir_path: &Path,
+    assets: &[SiteAsset],
+    config: &CloudflarePagesConfig,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let completion_jwt = upload_workers_assets_jwt(script_name, dir_path, assets, config)?;
 
     let deploy_url = format!(
         "https://api.cloudflare.com/client/v4/accounts/{}/workers/scripts/{}",

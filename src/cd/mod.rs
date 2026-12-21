@@ -8,6 +8,7 @@ pub mod github_artifacts;
 pub mod pages;
 pub mod pratilera;
 pub mod r2;
+pub mod site_bundle;
 pub mod ssh_deploy;
 pub mod staging;
 

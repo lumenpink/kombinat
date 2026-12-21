@@ -64,9 +64,28 @@ impl GossnabClient {
         &self,
         repo: &str,
     ) -> Result<Vec<crate::cd::crate_publish::DispatchView>, String> {
+        self.fetch_dispatches(repo, "publish-dev")
+    }
+
+    /// Busca os despachos `cd` de um app (`GET
+    /// /api/v1/dispatches?kind=cd`) — a conferência de despacho da
+    /// delivery de site do manifesto `ci_ready` (ticket #77), pelo
+    /// mesmo cliente autenticado da conferência do publish.
+    pub fn fetch_cd_dispatches(
+        &self,
+        app: &str,
+    ) -> Result<Vec<crate::cd::crate_publish::DispatchView>, String> {
+        self.fetch_dispatches(app, "cd")
+    }
+
+    fn fetch_dispatches(
+        &self,
+        repo: &str,
+        kind: &str,
+    ) -> Result<Vec<crate::cd::crate_publish::DispatchView>, String> {
         let url = format!(
-            "{}/api/v1/dispatches?app={}&kind=publish-dev&limit=50",
-            self.base_url, repo
+            "{}/api/v1/dispatches?app={}&kind={}&limit=50",
+            self.base_url, repo, kind
         );
         let mut req = ureq::get(&url).header("User-Agent", "kombinat/1.0.0");
         if let Some(ref token) = self.token {
