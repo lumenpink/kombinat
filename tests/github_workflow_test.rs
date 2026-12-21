@@ -1,17 +1,32 @@
 use std::fs;
 use std::path::Path;
 
+// Contrato: docs/ci-e-espelho-github.md
+// O GitHub e o executor unico da CI: checks + publicacao do kn nas
+// releases do proprio repo. O .forgejo/workflows/ foi removido
+// (kombinat#72) e a publicacao nasce desacoplada (decisao 2026-12-21):
+// imagem de build e destinos derivados do contexto do repo ou de
+// variaveis do repo, nenhum endereco da infra da dona hardcoded.
+
 #[test]
-fn test_github_workflow_mirrors_canonical_checks_only() {
+fn test_github_workflow_is_the_only_workflow() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let github_yml = manifest_dir.join(".github/workflows/ci.yml");
 
     assert!(
-        github_yml.is_file(),
-        ".github/workflows/ci.yml deve existir (espelho de checks pro GitHub Actions)"
+        manifest_dir.join(".github/workflows/ci.yml").is_file(),
+        ".github/workflows/ci.yml deve existir (workflow unico de CI)"
     );
+    assert!(
+        !manifest_dir.join(".forgejo/workflows/ci.yml").exists(),
+        ".forgejo/workflows/ci.yml nao deve existir: a CI roda so no GitHub"
+    );
+}
 
-    let content = fs::read_to_string(&github_yml).expect("ler .github/workflows/ci.yml");
+#[test]
+fn test_github_workflow_checks_and_publish_contract() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let content = fs::read_to_string(manifest_dir.join(".github/workflows/ci.yml"))
+        .expect("ler .github/workflows/ci.yml");
 
     assert!(
         content.contains("runs-on: ubuntu-latest"),
@@ -19,12 +34,10 @@ fn test_github_workflow_mirrors_canonical_checks_only() {
     );
     assert!(
         content.contains("github.server_url == 'https://github.com'"),
-        "job deve ter guarda de server_url pra ser no-op se a Forgejo ler o arquivo"
+        "jobs devem ter guarda de server_url pra serem no-op se a Forgejo ler o arquivo"
     );
 
-    // Equivalencia com o job de checks do workflow canonico da Gambi.
-    let canonical = fs::read_to_string(manifest_dir.join(".forgejo/workflows/ci.yml"))
-        .expect("ler .forgejo/workflows/ci.yml");
+    // Checks canonicos, no workflow unico.
     for cmd in [
         "cargo fmt --check",
         "cargo clippy --all-targets -- -D warnings",
@@ -32,25 +45,42 @@ fn test_github_workflow_mirrors_canonical_checks_only() {
         "cccp check --strict",
     ] {
         assert!(
-            canonical.contains(cmd),
-            "workflow canonico deve conter '{cmd}'"
-        );
-        assert!(
             content.contains(cmd),
-            "workflow do GitHub deve espelhar o comando '{cmd}' do canonico"
+            "workflow deve conter o comando de check '{cmd}'"
         );
     }
 
-    // Sem segredos, sem publish/CD, sem host interno: publicar e so na Gambi.
-    // O par no_proxy/NO_PROXY no mesmo env tambem e proibido aqui: o
-    // compilador de workflows do GitHub rejeita o arquivo inteiro com ele.
-    for forbidden in [
-        "secrets.",
-        "publish-nightly",
-        "cccp package upload",
+    // Publish do kn desacoplado: build musl estatico, releases do
+    // proprio repo (canal nightly + versionada), imagem de build por
+    // variavel ou derivada do dono do repo, so a partir da main.
+    for needle in [
+        "publish-kn:",
         "cargo zigbuild",
+        "x86_64-unknown-linux-musl",
+        "gh release",
+        "nightly",
+        "kn-linux-amd64",
+        "contents: write",
+        "refs/heads/main",
+        "vars.KN_BUILD_IMAGE",
+        "github.repository_owner",
+        "secrets.GITHUB_TOKEN",
+    ] {
+        assert!(content.contains(needle), "workflow deve conter '{needle}'");
+    }
+
+    // Nenhum endereco da infra dela, nenhum nome literal da fabrica,
+    // nenhum segredo alem do GITHUB_TOKEN, nenhum caminho de
+    // publicacao antigo (Generic Packages da Gambi, publish da forja).
+    // O par no_proxy/NO_PROXY no mesmo env tambem e proibido: o
+    // compilador de workflows do GitHub rejeita o arquivo inteiro.
+    for forbidden in [
         "gambi.2lp.in",
-        "GAMBI_2LP_IN_TOKEN",
+        "crates.2lp.in",
+        "lumenpink",
+        "GAMBI",
+        "cccp package upload",
+        "publish-nightly",
         "NO_PROXY",
     ] {
         assert!(
@@ -58,29 +88,9 @@ fn test_github_workflow_mirrors_canonical_checks_only() {
             "workflow do GitHub nao deve conter '{forbidden}'"
         );
     }
-}
-
-#[test]
-fn test_canonical_publish_image_comes_from_ghcr() {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let canonical = fs::read_to_string(manifest_dir.join(".forgejo/workflows/ci.yml"))
-        .expect("ler .forgejo/workflows/ci.yml");
-
-    assert!(
-        canonical.contains("image: ghcr.io/lumenpink/gost-ci-cross:latest"),
-        "job publish-nightly do canonico deve usar a imagem hermetica pelo GHCR, mesma tag"
-    );
-    assert!(
-        !canonical.contains("gambi.2lp.in/lumen/gost-ci-cross"),
-        "canonico nao deve mais referenciar a imagem gost-ci pelo registro interno"
-    );
-    // O publish continua existindo e exclusivo do canonico.
-    assert!(
-        canonical.contains("publish-nightly"),
-        "workflow canonico deve manter o job publish-nightly"
-    );
-    assert!(
-        canonical.contains("cccp package upload"),
-        "workflow canonico deve manter o upload de pacotes do publish-nightly"
+    assert_eq!(
+        content.matches("secrets.").count(),
+        content.matches("secrets.GITHUB_TOKEN").count(),
+        "o unico segredo referenciado deve ser o GITHUB_TOKEN do run"
     );
 }
