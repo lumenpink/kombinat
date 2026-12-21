@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **cd:** curadoria da Banca pós-Forgejo Actions: o `kn delivery` que publica binário/APK encadeia a curadoria do (app, canal, versão) — payload montado dos pacotes da Gambi, receita declarada da Banca (`banca_pipeline.py`) em checkout e integração por branch + PR + merge via API, com livro-razão de idempotência e falha ruidosa `ERR_CURATION_*`; subcomando `kn curate` para reprocessamento manual (closes #78 - ph9)
 - **cd:** delivery de site com Worker a partir do manifesto `ci_ready`: com `manifest_url` no `[sites]` do `delivery.toml`, o `kn delivery` confere o despacho `cd` vivo no Gossnab (app + SHA do manifesto), baixa o bundle da `location` com digest sha256 conferido e publica o Worker completo (módulo + assets) via API da Cloudflare; sem `manifest_url`, segue o caminho do registo genérico (closes #77 - ph9)
 - **ci:** espelho de checks no GitHub Actions (`.github/workflows/ci.yml` só com o job de checks equivalente ao canônico, com guarda de `server_url`) e imagem do `publish-nightly` servida pelo GHCR (`ghcr.io/lumenpink/gost-ci-cross:latest`); publish/CD segue exclusivo da Gambi, contrato em `docs/ci-e-espelho-github.md` (closes #65 - ph9)
 - **cd:** cascata sem verificação local por compilação: o bump vira branch + PR na forja e mergeia via API só com o verde lido no run; vermelho fica aberto e visível, sem push direto na main (closes #60 - ph9)

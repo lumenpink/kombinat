@@ -35,6 +35,9 @@ pub enum Commands {
     /// Executa ou inspeciona entregas declaradas no .gost/delivery.toml (local ou remoto via Gambi)
     Delivery(DeliveryArgs),
 
+    /// Curadoria da Banca de uma publicação (receita declarada da Banca + PR na forja; ticket #78)
+    Curate(CurateArgs),
+
     /// Propaga bumps em cascata de versões taggeadas (Cargo, GOST/perfis com assemble e gost-ci)
     Cascade(CascadeArgs),
 
@@ -129,6 +132,33 @@ pub struct DeliveryArgs {
     /// Apenas valida e exibe as entregas ativas sem executar despacho
     #[arg(long, default_value_t = false)]
     pub dry_run: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct CurateArgs {
+    /// Nome do aplicativo/repositório na Gambi cuja publicação se cura
+    #[arg(long)]
+    pub app: String,
+
+    /// Canal da publicação (stable ou nightly/dev)
+    #[arg(long, default_value = "dev")]
+    pub channel: String,
+
+    /// Versão da publicação
+    #[arg(long)]
+    pub version: String,
+
+    /// URL base da forja Gambi
+    #[arg(long, env = "GAMBI_URL", default_value = "https://gambi.2lp.in")]
+    pub forge: String,
+
+    /// Organização/proprietário na forja
+    #[arg(long, env = "GAMBI_OWNER", default_value = "lumen")]
+    pub owner: String,
+
+    /// Diretório base do livro-razão da curadoria
+    #[arg(long, default_value = ".")]
+    pub dir: std::path::PathBuf,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -720,6 +750,9 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             // de fato executou nesta corrida.
             let mut staging_purged = false;
             let mut nodes_updated: Vec<String> = Vec::new();
+            // A curadoria da Banca (#78) encadeia ao fim da delivery
+            // que publicou binário ou APK pro catálogo.
+            let mut published_for_catalog = false;
 
             if let Some(ref b) = config.binaries
                 && let Some(ref app_name) = args.app
@@ -743,6 +776,9 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     &r2_cfg,
                 ) {
                     Ok(count) => {
+                        if count > 0 {
+                            published_for_catalog = true;
+                        }
                         if b.purge_gambi {
                             staging_purged = true;
                         }
@@ -777,10 +813,13 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     &r2_cfg,
                     &sig_cfg,
                 ) {
-                    Ok(apk_file) => println!(
-                        "  ✓ Pratilera R2: APK assinado '{}' de '{}' @ '{}' publicado e pratilera/index-v1.{{json,jar}} atualizado.",
-                        apk_file, app_name, version
-                    ),
+                    Ok(apk_file) => {
+                        published_for_catalog = true;
+                        println!(
+                            "  ✓ Pratilera R2: APK assinado '{}' de '{}' @ '{}' publicado e pratilera/index-v1.{{json,jar}} atualizado.",
+                            apk_file, app_name, version
+                        );
+                    }
                     Err(e) => {
                         return Err(format!(
                             "Falha na entrega [mobile] para '{}' na Pratilera: {}",
@@ -944,6 +983,59 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 staging_purged = true;
             }
 
+            // Curadoria da Banca encadeada (ticket #78): a delivery
+            // que publicou pro catálogo corre a receita declarada da
+            // Banca e integra por PR na forja. Falha é erro visível
+            // e saída não-zero — nunca curadoria falhada em silêncio.
+            if published_for_catalog && let Some(ref app_name) = args.app {
+                let version = args.version.as_deref().unwrap_or("nightly");
+                let ledger_path = std::env::var("KOMBINAT_CURATION_LEDGER")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|_| args.dir.join(".kombinat-curation.json"));
+                let mut ledger = crate::cd::curation::CurationLedger::load(&ledger_path)
+                    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+                let assets = crate::cd::curation::collect_curation_assets(
+                    &args.forge,
+                    &args.owner,
+                    app_name,
+                    version,
+                    &gambi_token,
+                )
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+                let req = crate::cd::curation::CurationRequest {
+                    app: app_name.clone(),
+                    channel: args.channel.clone(),
+                    version: version.to_string(),
+                    commit: String::new(),
+                    assets,
+                };
+                let forge_url = args.forge.clone();
+                let owner = args.owner.clone();
+                let token = gambi_token.clone();
+                let outcome = crate::cd::curation::run_curation(&req, &mut ledger, &|r| {
+                    crate::cd::curation::execute_curation_on_forge(&forge_url, &owner, &token, r)
+                })
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+                match outcome {
+                    crate::cd::curation::CurationOutcome::Integrated { pr } => println!(
+                        "  ✓ Curadoria da Banca: catálogo de '{}' @ '{}' integrado pelo PR #{}.",
+                        app_name, version, pr
+                    ),
+                    crate::cd::curation::CurationOutcome::NoChanges => println!(
+                        "  ✓ Curadoria da Banca: '{}' @ '{}' sem diff de catálogo — nada a integrar.",
+                        app_name, version
+                    ),
+                    crate::cd::curation::CurationOutcome::PrOpened { pr } => println!(
+                        "  ⚠ Curadoria da Banca: PR #{} aberto na forja aguardando verde/merge — estado visível, sem merge no escuro.",
+                        pr
+                    ),
+                    crate::cd::curation::CurationOutcome::Skipped => println!(
+                        "  ✓ Curadoria da Banca: '{}' @ '{}' já curada (livro-razão) — skip idempotente.",
+                        app_name, version
+                    ),
+                }
+            }
+
             // Fim da entrega remota: notifica o Gossnab no contrato
             // canônico (#53). Sem esse evento, o artefato fica pendente
             // em pending-cd na SSOT dele para sempre. Falha aqui é erro
@@ -986,6 +1078,47 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
 
             println!("✓ Orquestração de entrega concluída.");
         }
+        Some(Commands::Curate(args)) => {
+            let gambi_token = std::env::var("GAMBI_2LP_IN_TOKEN")
+                .or_else(|_| std::env::var("GAMBI_TOKEN"))
+                .or_else(|_| std::env::var("FORGEJO_TOKEN"))
+                .unwrap_or_default();
+            let ledger_path = std::env::var("KOMBINAT_CURATION_LEDGER")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| args.dir.join(".kombinat-curation.json"));
+            let mut ledger = crate::cd::curation::CurationLedger::load(&ledger_path)
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            let assets = crate::cd::curation::collect_curation_assets(
+                &args.forge,
+                &args.owner,
+                &args.app,
+                &args.version,
+                &gambi_token,
+            )
+            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            let req = crate::cd::curation::CurationRequest {
+                app: args.app.clone(),
+                channel: args.channel.clone(),
+                version: args.version.clone(),
+                commit: String::new(),
+                assets,
+            };
+            let outcome = crate::cd::curation::run_curation(&req, &mut ledger, &|r| {
+                crate::cd::curation::execute_curation_on_forge(
+                    &args.forge,
+                    &args.owner,
+                    &gambi_token,
+                    r,
+                )
+            })
+            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            println!(
+                "★ [KOMBINAT] Curadoria de '{}' @ '{}' ({}): {:?}",
+                args.app, args.version, args.channel, outcome
+            );
+            return Ok(ExitCode::SUCCESS);
+        }
+
         Some(Commands::Cascade(args)) => {
             let gambi_token = std::env::var("GAMBI_2LP_IN_TOKEN")
                 .or_else(|_| std::env::var("FORGEJO_TOKEN"))
