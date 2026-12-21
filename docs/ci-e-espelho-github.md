@@ -1,55 +1,114 @@
 # CI e espelho no GitHub
 
-Contrato permanente de como a CI do kombinat se divide entre as duas forjas.
-Introduzido no ticket #65 (migração de CI externa, onda 2).
+Contrato permanente de como a CI do kombinat roda.
 
-## Canônica
+## Canônica e papéis
 
-A forja canônica é a Gambi (`gambi.2lp.in/lumen/kombinat`): tickets, PRs,
-ciclo cccp e releases nascem e fecham lá. O GitHub
-(`github.com/lumenpink/kombinat`) é espelho público (vitrine) e runner
-externo de checks, alimentado por push mirror da Gambi
-(`sync_on_commit`, conferido sincronizado em 2026-12-16).
+- A forja canônica é a Gambi (`gambi.2lp.in/lumen/kombinat`): código,
+  tickets, PRs, ciclo cccp e merges nascem e fecham lá.
+- O GitHub (`github.com/lumenpink/kombinat`) é espelho público por push
+  mirror (`sync_on_commit`) e **executor de toda a CI** — checks e
+  publicação de artefatos (decisão da Lumen, 2026-12-20: toda a CI roda
+  no GitHub, teste e deploy de artefato; a entrega em casa é camada
+  separada, do próprio Kombinat sob despacho do Gossnab).
+- O runner local da forja está aposentado, salvo caso pontual decidido
+  por ela; o Actions da Gambi está desligado nos repos.
 
-A virada de canônica pro GitHub é decisão separada, fora deste contrato:
-enquanto ela não for tomada, issues e PRs vivem na Gambi.
+## Workflow único
 
-## Workflows
+`.github/workflows/ci.yml` é o único workflow do repo. O
+`.forgejo/workflows/` foi removido por inteiro (kombinat#72). Todos os
+jobs carregam a guarda `if: github.server_url == 'https://github.com'`:
+se a Forgejo ler o arquivo pelo fallback, os jobs são pulados sem
+custo.
 
-- `.forgejo/workflows/ci.yml` — workflow canônico da Gambi. Roda o job
-  `check` (fmt, clippy, testes e auditoria cccp condicional, em
-  `ubuntu-latest`, sem contêiner hermético) e o job `publish-nightly`
-  (build estático do `kn` e upload pros Generic Packages da Gambi, com
-  segredo da forja, só em push na main). O `publish-nightly` é publish/CD
-  interno e continua exclusivo deste arquivo; ele roda na imagem
-  hermética `ghcr.io/lumenpink/gost-ci-cross:latest` — a mesma imagem da
-  fábrica, servida pelo GHCR público, sem depender do registro interno
-  pra puxar a imagem.
-- `.github/workflows/ci.yml` — espelho de checks pro GitHub Actions.
-  Contém **somente** o job de checks, equivalente ao job `check`
-  canônico (mesmos comandos, mesma ordem), em `ubuntu-latest`, sem
-  contêiner e sem segredos: as dependências do `Cargo.lock` são todas do
-  crates.io, então o job não precisa de registro interno. O passo de
-  auditoria do cccp é condicional e se auto-omite onde o binário não
-  existe, como no canônico. O job tem a guarda
-  `if: github.server_url == 'https://github.com'`: se a Forgejo ler este
-  arquivo pelo fallback, o job é pulado sem custo.
+Jobs:
 
-Como nenhum dos dois jobs de checks usa contêiner, o passo de
-`safe.directory` dos espelhos com job em contêiner não se aplica aqui.
-Nenhum dos workflows declara o par `no_proxy`/`NO_PROXY` em `env`; o
-espelho do GitHub não deve introduzi-lo (o compilador de workflows do
-GitHub trata chaves de `env` sem distinguir caixa e rejeita o arquivo
-inteiro com as duas juntas).
+- `check` — `cargo fmt --check`, `cargo clippy --all-targets -- -D
+  warnings`, `cargo test --all-targets` e a auditoria cccp condicional,
+  que se auto-omite onde o binário não existe. Em `ubuntu-latest`, sem
+  contêiner e sem registro interno: as dependências do `Cargo.lock` são
+  todas do crates.io.
+- `publish-kn` — roda em push pra `main` ou em `workflow_dispatch` na
+  `main`, sempre depois do `check` verde. Builda o binário `kn`
+  estático pra `x86_64-unknown-linux-musl` (mesma receita do antigo
+  `publish-nightly`: `cargo zigbuild` com `+crt-static`, com fallback
+  pro `cargo build` da target) e publica nas **releases do GitHub do
+  próprio repo**:
+  - canal rolante `nightly` (prerelease): assets `kn` e
+    `kn-linux-amd64`, substituídos a cada publicação (`--clobber`);
+  - release versionada: tag com a versão calculada do `VERSION`
+    (base sem o metadado de build + data UTC + sha curto, o mesmo
+    formato que o canal datado dos Generic Packages usava), asset
+    `kn`.
 
-O Actions do espelho precisa estar habilitado no GitHub (repo criado
-por push mirror nasce com Actions desabilitado; habilitado via API em
-2026-12-16, no ticket #65).
+  O build roda dentro da imagem cross da fábrica servida pelo GHCR
+  público, referenciada **pelo contexto do repo** (ver
+  Desacoplamento): `docker run` com a imagem resolvida no passo de
+  resolução, sem segredo de infra. A publicação usa só o
+  `GITHUB_TOKEN` do run (`contents: write`) via `gh`, já presente no
+  runner.
+
+## Endereço canônico do artefato
+
+O ponto de consumo do `kn` passa a ser a URL estável da release do
+próprio repo:
+
+```text
+https://github.com/${{ github.repository }}/releases/download/nightly/kn
+```
+
+que no repo canônico resolve pra
+`https://github.com/lumenpink/kombinat/releases/download/nightly/kn`.
+
+Ela substitui o canal `nightly` dos Generic Packages da Gambi
+(`https://gambi.2lp.in/api/packages/lumen/generic/kombinat/nightly/kn`),
+de onde o `Dockerfile` do gossnab baixa o `kn` hoje. A troca do
+endereço no consumidor é do veículo tulipa-infra#228; este contrato
+registra o endereço novo e o antigo que ele aposenta.
+
+## Desacoplamento (decisão dela, 2026-12-21 — gossnab#124, gosplan#32)
+
+- Nenhum endereço da infra dela hardcoded no workflow: nomes de
+  imagem, endpoints e destinos de artefato derivam do contexto do
+  próprio repo (`github.repository`, `github.repository_owner`) ou de
+  variáveis do repo.
+- A imagem de build é resolvida assim: se a variável de repo
+  `KN_BUILD_IMAGE` estiver setada, ela manda; senão, o padrão é
+  `ghcr.io/${{ github.repository_owner }}/gost-ci-cross:latest` —
+  derivada do dono do repo, nunca um nome literal da fábrica.
+- Passo que depender de variável do repo não setada é **pulado como
+  verde**: quem clonar e rodar o workflow sem a infra dela vê a
+  esteira passar. O `publish-kn` só existe em push/`workflow_dispatch`
+  na `main`; em PR e em qualquer outro contexto a esteira é só o
+  `check`.
+
+## Deploy em casa
+
+Fora deste workflow: quem consome o `kn` (a imagem do gossnabd) baixa
+o binário do endereço canônico acima no próprio build. Este workflow
+nunca faz SSH, `docker compose` nem reset de contêiner, e não fala com
+a Gambi.
 
 ## Regra de sincronia
 
-Quem muda o job de checks muda os dois arquivos no mesmo ciclo,
-mantendo comandos e ordem idênticos. O teste
-`tests/github_workflow_test.rs` trava a equivalência, a guarda, a
-ausência de segredos, de publish/CD e de host interno no workflow do
-GitHub, e o host GHCR da imagem do `publish-nightly` no canônico.
+Quem muda os jobs muda no mesmo ciclo o teste de contrato —
+`tests/github_workflow_test.rs` — que trava: a guarda, os comandos de
+check, a publicação derivada do repo (release `nightly` + versionada),
+a resolução da imagem por variável/contexto, a ausência do
+`.forgejo/workflows/` e a ausência de endereços da infra e de segredos
+além do `GITHUB_TOKEN`.
+
+Nenhum workflow declara o par `no_proxy`/`NO_PROXY` em `env`: o
+compilador de workflows do GitHub trata chaves de `env` sem distinguir
+caixa e rejeita o arquivo inteiro com as duas juntas.
+
+## Histórico
+
+Até 2026-12-20 a CI era dividida: `.forgejo/workflows/ci.yml`
+canônico com `check` + `publish-nightly` (build estático do `kn` e
+upload pros Generic Packages da Gambi, com segredo da forja) e
+`.github/workflows/ci.yml` como espelho só de checks, com Actions do
+espelho habilitado via API em 2026-12-16 (ticket #65, migração de CI
+externa, onda 2). Aquele desenho está **superseded** por este contrato
+e pelas decisões de 2026-12-20/21.
