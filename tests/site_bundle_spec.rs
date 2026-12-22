@@ -6,7 +6,9 @@
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use kombinat::cd::crate_publish::{DispatchView, parse_dispatches_json};
-use kombinat::cd::pages::{CloudflarePagesConfig, WorkerScript, build_worker_put_body};
+use kombinat::cd::pages::{
+    CloudflarePagesConfig, WorkerScript, build_worker_put_body, collect_site_assets,
+};
 use kombinat::cd::site_bundle::{
     cd_dispatch_authorizes, dispatch_site_bundle, dispatch_site_bundle_file, download_bundle,
     parse_ci_ready_manifest, parse_wrangler_config, verify_bundle_digest,
@@ -141,12 +143,104 @@ fn test_parse_wrangler_config_derives_metadata() {
     assert_eq!(cfg.compatibility_date.as_deref(), Some("2024-09-23"));
     assert_eq!(cfg.compatibility_flags, vec!["nodejs_compat".to_string()]);
     assert_eq!(cfg.run_worker_first, Some(true));
-    // vars viram binding plain_text; kv_namespaces passam; o binding
-    // de assets (ASSETS) NÃO entra — é implícito no metadata.assets.
+    // vars viram binding plain_text; kv_namespaces passam. O binding
+    // de assets viaja no campo próprio `assets_binding` (contrato
+    // §20.1.6, ticket #86): NÃO é implícito no metadata.assets — é o
+    // construtor do corpo do PUT que o junta aos bindings.
+    assert_eq!(cfg.assets_binding.as_deref(), Some("ASSETS"));
     let text = serde_json::to_string(&cfg.bindings).unwrap();
     assert!(text.contains("AMBIENTE"), "bindings: {text}");
     assert!(text.contains("kv_namespace"), "bindings: {text}");
     assert!(!text.contains("ASSETS"), "bindings: {text}");
+}
+
+#[test]
+fn test_parse_wrangler_config_without_assets_binding_declares_none() {
+    let cfg = parse_wrangler_config(r#"{ "name": "x", "main": "worker.js" }"#)
+        .expect("wrangler sem assets é válido");
+    assert_eq!(cfg.assets_binding, None);
+    let cfg = parse_wrangler_config(
+        r#"{ "name": "x", "main": "worker.js", "assets": { "directory": "./site" } }"#,
+    )
+    .expect("wrangler com assets sem binding é válido");
+    assert_eq!(cfg.assets_binding, None);
+}
+
+#[test]
+fn test_worker_put_body_includes_declared_assets_binding() {
+    // Mutação dirigida (ph7 do #86, 3/3 morta; `cccp mutate`
+    // quebrado pelo cccp#238): (1) não empurrar o binding de assets
+    // no corpo → este teste falha; (2) nome hardcoded "ASSETS" em
+    // vez do declarado → este teste falha na variante FICHEIROS;
+    // (3) parser ignorar assets.binding → o teste do parser falha.
+    // O defeito do #86: sem a entrada {type: assets} nos bindings do
+    // metadata, a Cloudflare publica o Worker com bindings: [] e
+    // env.ASSETS fica undefined (500/1101 na Banca, laudo
+    // tulipa-infra#277).
+    let script = WorkerScript {
+        module_name: "worker.js".to_string(),
+        source: "export default { fetch(req, env) { return env.ASSETS.fetch(req) } }".to_string(),
+        compatibility_date: Some("2024-09-23".to_string()),
+        compatibility_flags: vec![],
+        run_worker_first: Some(true),
+        bindings: vec![serde_json::json!({
+            "name": "AMBIENTE", "type": "plain_text", "text": "producao"
+        })],
+        assets_binding: Some("ASSETS".to_string()),
+    };
+    let body = build_worker_put_body(&script, "jwt-de-mentira", "----BoundaryTeste");
+    let text = String::from_utf8_lossy(&body);
+    assert!(text.contains("\"name\":\"ASSETS\""), "corpo: {text}");
+    assert!(text.contains("\"type\":\"assets\""), "corpo: {text}");
+    // Os bindings declarados continuam lá, ao lado do de assets.
+    assert!(text.contains("\"name\":\"AMBIENTE\""), "corpo: {text}");
+
+    // O nome vem da declaração, não de convenção: outro site, outro nome.
+    let script = WorkerScript {
+        assets_binding: Some("FICHEIROS".to_string()),
+        ..script
+    };
+    let body = build_worker_put_body(&script, "jwt-de-mentira", "----BoundaryTeste");
+    let text = String::from_utf8_lossy(&body);
+    assert!(text.contains("\"name\":\"FICHEIROS\""), "corpo: {text}");
+    assert!(text.contains("\"type\":\"assets\""), "corpo: {text}");
+}
+
+#[test]
+fn test_worker_put_body_without_assets_binding_adds_none() {
+    // Site sem assets.binding não ganha binding de assets — nem
+    // vazio, nem por convenção.
+    let script = WorkerScript {
+        module_name: "worker.js".to_string(),
+        source: "export default {}".to_string(),
+        compatibility_date: None,
+        compatibility_flags: vec![],
+        run_worker_first: None,
+        bindings: vec![serde_json::json!({
+            "name": "AMBIENTE", "type": "plain_text", "text": "producao"
+        })],
+        assets_binding: None,
+    };
+    let body = build_worker_put_body(&script, "jwt", "----B");
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains("\"type\":\"assets\""), "corpo: {text}");
+    assert!(text.contains("\"name\":\"AMBIENTE\""), "corpo: {text}");
+}
+
+#[test]
+fn test_collect_site_assets_includes_headers_and_redirects() {
+    // _headers/_redirects aplicam-se por constarem do manifesto de
+    // assets carregado (§20.1.6): a coleta que alimenta o manifesto
+    // tem de os incluir como qualquer outro ficheiro da árvore.
+    let tmp = tempdir().unwrap();
+    fs::write(tmp.path().join("_headers"), "/*\n  X-Teste: 1\n").unwrap();
+    fs::write(tmp.path().join("_redirects"), "/velho /novo 301\n").unwrap();
+    fs::write(tmp.path().join("index.html"), "<html></html>").unwrap();
+    let assets = collect_site_assets(tmp.path()).expect("coleta válida");
+    let paths: Vec<&str> = assets.iter().map(|a| a.relative_path.as_str()).collect();
+    assert!(paths.contains(&"_headers"), "assets: {paths:?}");
+    assert!(paths.contains(&"_redirects"), "assets: {paths:?}");
+    assert!(paths.contains(&"index.html"), "assets: {paths:?}");
 }
 
 #[test]
@@ -158,6 +252,7 @@ fn test_worker_put_body_carries_module_and_metadata() {
         compatibility_flags: vec![],
         run_worker_first: Some(true),
         bindings: vec![],
+        assets_binding: None,
     };
     let body = build_worker_put_body(&script, "jwt-de-mentira", "----BoundaryTeste");
     let text = String::from_utf8_lossy(&body);
@@ -452,6 +547,7 @@ fn test_worker_put_body_without_run_worker_first_has_no_assets_config() {
         compatibility_flags: vec![],
         run_worker_first: None,
         bindings: vec![],
+        assets_binding: None,
     };
     let body = build_worker_put_body(&script, "jwt", "----B");
     let text = String::from_utf8_lossy(&body);
