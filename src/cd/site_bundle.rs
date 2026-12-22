@@ -244,6 +244,7 @@ pub struct WranglerWorkerConfig {
     pub compatibility_date: Option<String>,
     pub compatibility_flags: Vec<String>,
     pub run_worker_first: Option<bool>,
+    pub assets_binding: Option<String>,
     pub bindings: Vec<Value>,
 }
 
@@ -317,10 +318,14 @@ fn strip_jsonc(text: &str) -> String {
 }
 
 /// Lê o `wrangler.jsonc` e deriva o que o PUT do Worker precisa:
-/// nome, módulo principal, compatibilidade, `run_worker_first` e os
-/// bindings declarados — **exceto** o binding de assets, implícito
-/// no `metadata.assets` da publicação. `vars` viram bindings
-/// `plain_text`; os demais tipos passam na forma da API.
+/// nome, módulo principal, compatibilidade, `run_worker_first`, o
+/// nome do binding de assets (`assets.binding`, campo próprio) e os
+/// demais bindings declarados. O binding de assets **não** é
+/// implícito no `metadata.assets` da publicação: sem a entrada
+/// explícita em `metadata.bindings`, a Cloudflare publica o Worker
+/// sem `env.ASSETS` e ele rebenta em toda rota de asset (contrato
+/// §20.1.6, ticket #86). `vars` viram bindings `plain_text`; os
+/// demais tipos passam na forma da API.
 pub fn parse_wrangler_config(text: &str) -> Result<WranglerWorkerConfig, String> {
     let value: Value = serde_json::from_str(&strip_jsonc(text))
         .map_err(|e| format!("ERR_SITE_WRANGLER_INVALID: wrangler.jsonc ilegível: {}", e))?;
@@ -343,6 +348,7 @@ pub fn parse_wrangler_config(text: &str) -> Result<WranglerWorkerConfig, String>
         })
         .unwrap_or_default();
     let run_worker_first = value["assets"]["run_worker_first"].as_bool();
+    let assets_binding = value["assets"]["binding"].as_str().map(str::to_string);
 
     let mut bindings: Vec<Value> = Vec::new();
     if let Some(vars) = value["vars"].as_object() {
@@ -392,6 +398,7 @@ pub fn parse_wrangler_config(text: &str) -> Result<WranglerWorkerConfig, String>
         compatibility_date,
         compatibility_flags,
         run_worker_first,
+        assets_binding,
         bindings,
     })
 }
@@ -414,6 +421,7 @@ impl WorkerBundle {
             compatibility_flags: self.config.compatibility_flags.clone(),
             run_worker_first: self.config.run_worker_first,
             bindings: self.config.bindings.clone(),
+            assets_binding: self.config.assets_binding.clone(),
         }
     }
 }

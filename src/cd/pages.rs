@@ -158,6 +158,12 @@ pub struct WorkerScript {
     pub compatibility_flags: Vec<String>,
     pub run_worker_first: Option<bool>,
     pub bindings: Vec<serde_json::Value>,
+    /// Nome do binding de assets declarado no `wrangler.jsonc`
+    /// (`assets.binding`), quando há. Entra no `metadata.bindings`
+    /// do PUT como `{ "type": "assets", "name": <nome> }` — sem
+    /// ele, a Cloudflare não cria `env.ASSETS` (contrato §20.1.6,
+    /// ticket #86).
+    pub assets_binding: Option<String>,
 }
 
 /// Constrói o corpo multipart do PUT de um Worker completo
@@ -177,8 +183,16 @@ pub fn build_worker_put_body(script: &WorkerScript, assets_jwt: &str, boundary: 
     if let Some(rwf) = script.run_worker_first {
         metadata["assets"]["config"] = serde_json::json!({ "run_worker_first": rwf });
     }
-    if !script.bindings.is_empty() {
-        metadata["bindings"] = serde_json::json!(script.bindings);
+    // Bindings do metadata: os declarados no wrangler.jsonc mais,
+    // quando o site declara `assets.binding`, a entrada de assets
+    // com o nome declarado — é ela que faz a Cloudflare ligar
+    // `env.ASSETS` ao runtime de assets (§20.1.6, ticket #86).
+    let mut bindings = script.bindings.clone();
+    if let Some(name) = &script.assets_binding {
+        bindings.push(serde_json::json!({ "name": name, "type": "assets" }));
+    }
+    if !bindings.is_empty() {
+        metadata["bindings"] = serde_json::json!(bindings);
     }
     let metadata_str = serde_json::to_string(&metadata).unwrap_or_default();
     let mut body = Vec::new();
