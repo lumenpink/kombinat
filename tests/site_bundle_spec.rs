@@ -168,6 +168,11 @@ fn test_parse_wrangler_config_without_assets_binding_declares_none() {
 
 #[test]
 fn test_worker_put_body_includes_declared_assets_binding() {
+    // Mutação dirigida (ph7 do #86, 3/3 morta; `cccp mutate`
+    // quebrado pelo cccp#238): (1) não empurrar o binding de assets
+    // no corpo → este teste falha; (2) nome hardcoded "ASSETS" em
+    // vez do declarado → este teste falha na variante FICHEIROS;
+    // (3) parser ignorar assets.binding → o teste do parser falha.
     // O defeito do #86: sem a entrada {type: assets} nos bindings do
     // metadata, a Cloudflare publica o Worker com bindings: [] e
     // env.ASSETS fica undefined (500/1101 na Banca, laudo
