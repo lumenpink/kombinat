@@ -87,15 +87,25 @@ jobs:
 
       - name: "Publish versioned release"
         run: |
-          BASE_VER=$(head -n 1 VERSION | cut -d'+' -f1 | tr -d ' \r\n')
-          GIT_SHA=$(git rev-parse --short HEAD)
-          DATE_STAMP=$(date -u +%Y%m%d)
-          VERSION="${BASE_VER}+${DATE_STAMP}.${GIT_SHA}"
-          if gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release upload "$VERSION" kn --clobber
+          VER=$(head -n 1 VERSION | tr -d ' \r\n')
+          if ! printf '%s' "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Versao '$VER' nao e release limpa (X.Y.Z); nenhuma tag ou release versionada sera criada."
+            exit 0
+          fi
+          TAG="v${VER}"
+          if ! git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag ancorada '$TAG' nao existe no espelho origin; pulando publicacao para evitar tag orfa."
+            exit 0
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            IS_DRAFT=$(gh release view "$TAG" --json isDraft -q .isDraft)
+            gh release upload "$TAG" kn --clobber
+            if [ "$IS_DRAFT" = "true" ]; then
+              gh release edit "$TAG" --draft=false
+            fi
           else
-            gh release create "$VERSION" kn \
-              --target "$GITHUB_SHA" \
-              --title "kn $VERSION" \
-              --notes "Binario kn (musl estatico) da versao $VERSION."
+            gh release create "$TAG" kn \
+              --verify-tag \
+              --title "kn $TAG" \
+              --notes "Binario kn (musl estatico) da release ancorada $TAG."
           fi

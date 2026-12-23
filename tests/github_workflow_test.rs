@@ -94,3 +94,49 @@ fn test_github_workflow_checks_and_publish_contract() {
         "o unico segredo referenciado deve ser o GITHUB_TOKEN do run"
     );
 }
+
+/// Contrato do passo `Publish versioned release`: apenas SemVer limpo (`X.Y.Z`)
+/// com tag ancorada `v<X.Y.Z>` ja existente no espelho `origin` gera release
+/// via `--verify-tag`. Mutacao dirigida 3/3 morta: reintroducao de `DATE_STAMP`,
+/// remocao de `--verify-tag` e remocao da guarda `git ls-remote`.
+#[test]
+fn test_publish_versioned_release_uses_anchored_clean_tag() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let content = fs::read_to_string(manifest_dir.join(".github/workflows/ci.yml"))
+        .expect("ler .github/workflows/ci.yml");
+
+    let step_marker = "- name: \"Publish versioned release\"";
+    let step_start = content
+        .find(step_marker)
+        .expect("workflow deve conter o passo 'Publish versioned release'");
+    let step_block = &content[step_start..];
+
+    // Regra permanente (2026-12-23): tag e sempre de release limpa;
+    // versao -dev nao gera tag nunca; release versionada ancora em v<X.Y.Z>.
+    for forbidden in [
+        "DATE_STAMP",
+        "GIT_SHA",
+        "cut -d'+'",
+        "--target",
+        "+${DATE_STAMP}",
+    ] {
+        assert!(
+            !step_block.contains(forbidden),
+            "passo 'Publish versioned release' nao deve conter '{forbidden}'"
+        );
+    }
+
+    for required in [
+        "head -n 1 VERSION",
+        "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+        "TAG=\"v${VER}\"",
+        "git ls-remote --exit-code --tags origin \"refs/tags/${TAG}\"",
+        "gh release create \"$TAG\" kn",
+        "--verify-tag",
+    ] {
+        assert!(
+            step_block.contains(required),
+            "passo 'Publish versioned release' deve conter '{required}'"
+        );
+    }
+}
