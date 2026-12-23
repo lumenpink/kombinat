@@ -95,6 +95,10 @@ fn test_github_workflow_checks_and_publish_contract() {
     );
 }
 
+/// Contrato do passo `Publish versioned release`: apenas SemVer limpo (`X.Y.Z`)
+/// com tag ancorada `v<X.Y.Z>` ja existente no espelho `origin` gera release
+/// via `--verify-tag`. Mutacao dirigida 3/3 morta: reintroducao de `DATE_STAMP`,
+/// remocao de `--verify-tag` e remocao da guarda `git ls-remote`.
 #[test]
 fn test_publish_versioned_release_uses_anchored_clean_tag() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
