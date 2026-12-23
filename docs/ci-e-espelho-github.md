@@ -37,10 +37,28 @@ Jobs:
   próprio repo**:
   - canal rolante `nightly` (prerelease): assets `kn` e
     `kn-linux-amd64`, substituídos a cada publicação (`--clobber`);
-  - release versionada: tag com a versão calculada do `VERSION`
-    (base sem o metadado de build + data UTC + sha curto, o mesmo
-    formato que o canal datado dos Generic Packages usava), asset
-    `kn`.
+  - release versionada: publicada **exclusivamente** na tag ancorada
+    `v<X.Y.Z>` de uma release limpa (quando `VERSION` casa estritamente
+    com `X.Y.Z`, sem sufixo `-dev`/pré-release nem metadado `+`), e
+    somente quando a tag `refs/tags/v<X.Y.Z>` já existe no espelho
+    `origin` (selada na Gambi via `cccp tag` e replicada pelo push
+    mirror), com asset `kn` e guarda `--verify-tag` no `gh release create`.
+    Versões `-dev` (ou com metadado `+`) nunca geram tag nem release
+    versionada.
+
+  **Árvore de decisão (publish-kn vs. espelho da Gambi):**
+  - *Por que não calcular `${BASE_VER}+${DATE_STAMP}.${GIT_SHA}` nem
+    passar `--target "$GITHUB_SHA"`?* O push mirror periódico da Gambi
+    poda no GitHub qualquer tag que não exista na forja canônica; a tag
+    calculada desaparecia no sync seguinte e o GitHub convertia a
+    release em `draft` (`untagged-*`), causando 404 na rota versionada
+    do `kn`.
+  - *Alternativa descartada:* criar tags `-dev` ou tags só no GitHub, ou
+    desligar a poda do espelho. Pela regra permanente de 2026-12-23, tags
+    são sempre de release limpa (`v<X.Y.Z>`) nascidas na Gambi; versão
+    `-dev` não gera tag nunca. Verificar `git ls-remote --exit-code --tags
+    origin "refs/tags/${TAG}"` antes e usar `--verify-tag` impede que
+    uma publicação crie tag órfã no GitHub antes do sync do espelho.
 
   O build roda dentro da imagem cross da fábrica servida pelo GHCR
   público, referenciada **pelo contexto do repo** (ver
