@@ -87,14 +87,19 @@ fn git(args: &[&str], dir: Option<&Path>) -> Result<String, String> {
     if let Some(d) = dir {
         cmd.current_dir(d);
     }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Falha ao executar git {:?}: {}", args, e))?;
+    let sanitized_args: Vec<String> = args.iter().map(|a| sanitize_url_credentials(a)).collect();
+    let out = cmd.output().map_err(|e| {
+        format!(
+            "Falha ao executar git {:?}: {}",
+            sanitized_args,
+            sanitize_url_credentials(&e.to_string())
+        )
+    })?;
     if !out.status.success() {
         return Err(format!(
             "git {:?} falhou: {}",
-            args,
-            String::from_utf8_lossy(&out.stderr).trim()
+            sanitized_args,
+            sanitize_url_credentials(String::from_utf8_lossy(&out.stderr).trim())
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -224,18 +229,71 @@ pub fn publish_dev_crate(
     })
 }
 
-/// URL de clone autenticada da forja, no mesmo padrão da cascata.
+fn extract_forge_host(forge_url: &str) -> String {
+    let without_scheme = forge_url
+        .trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
+    let authority = without_scheme.split('/').next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    host_port.split(':').next().unwrap_or("").to_ascii_lowercase()
+}
+
+/// Resolve o dono canônico do repositório para o host da forja:
+/// em `gambi.2lp.in`, o dono é sempre `lumen`; em `github.com`,
+/// o dono é sempre `lumenpink`; demais hosts preservam `requested_owner`.
+pub fn resolve_forge_owner(forge_url: &str, requested_owner: &str) -> String {
+    match extract_forge_host(forge_url).as_str() {
+        "gambi.2lp.in" => "lumen".to_string(),
+        "github.com" => "lumenpink".to_string(),
+        _ => requested_owner.to_string(),
+    }
+}
+
+/// Remove credenciais embutidas em URLs HTTP/HTTPS (`https://user:token@host`
+/// ou `https://token@host`), substituindo a porção de credenciais por `***`.
+pub fn sanitize_url_credentials(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((idx, scheme_len)) = ["https://", "http://"]
+        .iter()
+        .filter_map(|s| rest.find(s).map(|i| (i, s.len())))
+        .min_by_key(|(i, _)| *i)
+    {
+        let prefix_end = idx + scheme_len;
+        out.push_str(&rest[..prefix_end]);
+        let after_scheme = &rest[prefix_end..];
+        let auth_end = after_scheme
+            .find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '\'' | '"'))
+            .unwrap_or(after_scheme.len());
+        let authority = &after_scheme[..auth_end];
+        if let Some(at_pos) = authority.rfind('@') {
+            out.push_str("***@");
+            out.push_str(&authority[at_pos + 1..]);
+        } else {
+            out.push_str(authority);
+        }
+        rest = &after_scheme[auth_end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// URL de clone autenticada da forja, no mesmo padrão da cascata,
+/// resolvendo o dono canônico pelo host.
 pub fn build_clone_url(forge_url: &str, owner: &str, repo: &str, token: &str) -> String {
+    let resolved_owner = resolve_forge_owner(forge_url, owner);
     let stripped = forge_url
+        .trim()
         .trim_end_matches('/')
         .trim_start_matches("https://")
         .trim_start_matches("http://");
     if token.is_empty() {
-        format!("https://{}/{}/{}.git", stripped, owner, repo)
+        format!("https://{}/{}/{}.git", stripped, resolved_owner, repo)
     } else {
         format!(
             "https://{}:{}@{}/{}/{}.git",
-            owner, token, stripped, owner, repo
+            resolved_owner, token, stripped, resolved_owner, repo
         )
     }
 }
