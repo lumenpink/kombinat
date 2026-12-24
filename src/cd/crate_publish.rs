@@ -236,7 +236,11 @@ fn extract_forge_host(forge_url: &str) -> String {
         .trim_start_matches("http://");
     let authority = without_scheme.split('/').next().unwrap_or("");
     let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    host_port.split(':').next().unwrap_or("").to_ascii_lowercase()
+    host_port
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
 }
 
 /// Resolve o dono canônico do repositório para o host da forja:
