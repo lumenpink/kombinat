@@ -494,3 +494,105 @@ fn dispatch_conference_without_token_reproves_on_html() {
         err
     );
 }
+
+// ---------- Mapeamento host→dono e sanitização de credenciais (Ticket #93) ----------
+
+#[test]
+fn clone_url_maps_host_to_canonical_owner() {
+    use kombinat::cd::crate_publish::build_clone_url;
+
+    // Na Gambi, o dono é sempre `lumen`, mesmo quando o despacho traz `lumenpink` (dono no GitHub).
+    let gambi_no_tok = build_clone_url("https://gambi.2lp.in", "lumenpink", "lauda", "");
+    assert_eq!(gambi_no_tok, "https://gambi.2lp.in/lumen/lauda.git");
+    assert!(
+        !gambi_no_tok.contains("lumenpink"),
+        "URL da Gambi nunca carrega dono do GitHub: {}",
+        gambi_no_tok
+    );
+
+    let gambi_with_tok = build_clone_url("https://gambi.2lp.in/", "lumenpink", "lauda", "segredo");
+    assert_eq!(
+        gambi_with_tok,
+        "https://lumen:segredo@gambi.2lp.in/lumen/lauda.git"
+    );
+    assert!(
+        !gambi_with_tok.contains("lumenpink"),
+        "URL autenticada da Gambi nunca carrega dono do GitHub: {}",
+        gambi_with_tok
+    );
+
+    // No GitHub (vice-versa), o dono é sempre `lumenpink`, nunca `lumen`.
+    let gh_no_tok = build_clone_url("https://github.com", "lumen", "lauda", "");
+    assert_eq!(gh_no_tok, "https://github.com/lumenpink/lauda.git");
+    assert!(
+        !gh_no_tok.contains("/lumen/"),
+        "URL do GitHub nunca carrega dono da Gambi: {}",
+        gh_no_tok
+    );
+
+    let gh_with_tok = build_clone_url("https://github.com/", "lumen", "lauda", "segredo");
+    assert_eq!(
+        gh_with_tok,
+        "https://lumenpink:segredo@github.com/lumenpink/lauda.git"
+    );
+    assert!(
+        !gh_with_tok.contains("lumen:") && !gh_with_tok.contains("/lumen/"),
+        "URL autenticada do GitHub nunca carrega dono da Gambi: {}",
+        gh_with_tok
+    );
+
+    // Host desconhecido/local preserva o dono recebido.
+    assert_eq!(
+        build_clone_url("https://forge.teste:8443", "outro", "lauda", "seg"),
+        "https://outro:seg@forge.teste:8443/outro/lauda.git"
+    );
+}
+
+#[test]
+fn clone_failure_sanitizes_embedded_credentials() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind 404 fake");
+    let port = listener.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        // git pode abrir mais de uma conexão ao tentar clone HTTP; atende por curto período.
+        listener.set_nonblocking(true).ok();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    let _ = stream.flush();
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let work = tempdir().expect("workdir");
+    let secret = "segredo_tok_publish_93";
+    let clone_url = format!("http://lumen:{}@127.0.0.1:{}/lumen/lauda.git", secret, port);
+    let err = checkout_exact_sha(
+        &clone_url,
+        "0123456789abcdef0123456789abcdef01234567",
+        work.path(),
+    )
+    .expect_err("clone contra 404 deve falhar");
+    drop(handle);
+
+    assert!(
+        !err.contains(secret),
+        "erro de clone vazou a credencial embutida: {}",
+        err
+    );
+    assert!(
+        err.contains("***@127.0.0.1"),
+        "erro deve preservar a URL sanitizada com ***: {}",
+        err
+    );
+}
