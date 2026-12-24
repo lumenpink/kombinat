@@ -552,11 +552,11 @@ fn clone_url_maps_host_to_canonical_owner() {
 fn clone_failure_sanitizes_embedded_credentials() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind 404 fake");
     let port = listener.local_addr().unwrap().port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_c = Arc::clone(&stop);
     let handle = std::thread::spawn(move || {
-        // git pode abrir mais de uma conexão ao tentar clone HTTP; atende por curto período.
         listener.set_nonblocking(true).ok();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
+        while !stop_c.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     let mut buf = [0u8; 4096];
@@ -583,7 +583,8 @@ fn clone_failure_sanitizes_embedded_credentials() {
         work.path(),
     )
     .expect_err("clone contra 404 deve falhar");
-    drop(handle);
+    stop.store(true, Ordering::SeqCst);
+    let _ = handle.join();
 
     assert!(
         !err.contains(secret),
@@ -594,5 +595,44 @@ fn clone_failure_sanitizes_embedded_credentials() {
         err.contains("***@127.0.0.1"),
         "erro deve preservar a URL sanitizada com ***: {}",
         err
+    );
+}
+
+#[test]
+fn resolve_forge_owner_and_sanitize_url_edges() {
+    use kombinat::cd::crate_publish::{resolve_forge_owner, sanitize_url_credentials};
+
+    assert_eq!(
+        resolve_forge_owner("https://GAMBI.2LP.IN:443/", "lumenpink"),
+        "lumen"
+    );
+    assert_eq!(
+        resolve_forge_owner("http://u:p@gambi.2lp.in/extra", "outro"),
+        "lumen"
+    );
+    assert_eq!(
+        resolve_forge_owner("https://GitHub.com/", "lumen"),
+        "lumenpink"
+    );
+    assert_eq!(
+        resolve_forge_owner("https://forge.teste:8443", "dono_custom"),
+        "dono_custom"
+    );
+
+    assert_eq!(
+        sanitize_url_credentials(
+            "clone https://lumen:tok1@gambi.2lp.in/lumen/lauda.git e http://tok2@127.0.0.1:8080/r.git"
+        ),
+        "clone https://***@gambi.2lp.in/lumen/lauda.git e http://***@127.0.0.1:8080/r.git"
+    );
+    assert_eq!(
+        sanitize_url_credentials(
+            "contato lumen@2lp.in em https://gambi.2lp.in/lumen/lauda.git?q=a@b"
+        ),
+        "contato lumen@2lp.in em https://gambi.2lp.in/lumen/lauda.git?q=a@b"
+    );
+    assert_eq!(
+        sanitize_url_credentials("fatal: 'https://user:seg@gambi.2lp.in' falhou"),
+        "fatal: 'https://***@gambi.2lp.in' falhou"
     );
 }
