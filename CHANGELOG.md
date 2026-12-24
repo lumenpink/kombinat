@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-24
+
+### Bug Fixes
+- resolver dono por host e sanitizar URL de clone (closes #93 - ph9)
+- **publish:** resolver dono por host e sanitizar erro (ref #93 - ph5)
+- publish-kn na tag ancorada limpa (closes #90 - ph9)
+- **ci:** publicar release na tag ancorada limpa (ref #90 - ph5)
+
+### Documentation
+- **cd:** publish-dev: host-dono e sanitizacao (ref #93 - ph3)
+- **ci:** publish-kn: release na tag ancorada limpa (ref #90 - ph3)
+
+### Testing
+- **publish:** mutacao dirigida 3/3 morta no clone (ref #93 - ph7)
+- **publish:** red: host-dono e sanitizacao no clone (ref #93 - ph4)
+- **ci:** mutacao dirigida 3/3 morta no publish-kn (ref #90 - ph7)
+- **ci:** red: exigir tag ancorada limpa no publish-kn (ref #90 - ph4)
+
+### Maintenance
+- **publish-dev:** resolver dono por host e sanitizar credenciais no clone (closes #93)' (#94) from fix/93-clone-usa-o-dono-lumenpink-no-host-da-gambi-onde-o-dono-e into main
+- **publish:** formatar crate_publish com rustfmt (ref #93 - ph8)
+- **ci:** publicar release versionada na tag ancorada limpa (closes #90)' (#92) from fix/90-publish-kn-publica-na-tag-ancorada-da-release-limpa-na into main
+- **release:** selo da release limpa 0.1.0 (tag v0.1.0 já ancorada)' (#91) from release/0.1.0 into main
+
 ## [Unreleased]
 
 ### Fixed
