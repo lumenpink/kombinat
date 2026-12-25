@@ -56,7 +56,10 @@ fn remove_a_orfa_e_preserva_as_vizinhas() {
 #[test]
 fn pacote_ausente_e_erro_nomeado_nao_noop() {
     let err = remove_package_from_index(&indice(), "in.twolp.inexistente").unwrap_err();
-    assert!(err.starts_with("ERR_PRATILERA_INDEX_ENTRY_NOT_FOUND"), "{err}");
+    assert!(
+        err.starts_with("ERR_PRATILERA_INDEX_ENTRY_NOT_FOUND"),
+        "{err}"
+    );
     assert!(err.contains("in.twolp.inexistente"), "{err}");
 }
 
@@ -69,10 +72,12 @@ fn remocao_so_da_chave_de_packages_tambem_conta() {
         .unwrap()
         .retain(|a| a["packageName"] != "in.twolp.lacraia");
     let out = remove_package_from_index(&idx, "in.twolp.lacraia").expect("remove");
-    assert!(!out["packages"]
-        .as_object()
-        .unwrap()
-        .contains_key("in.twolp.lacraia"));
+    assert!(
+        !out["packages"]
+            .as_object()
+            .unwrap()
+            .contains_key("in.twolp.lacraia")
+    );
 }
 
 #[test]
@@ -83,9 +88,11 @@ fn remocao_so_do_apps_tambem_conta() {
         .unwrap()
         .remove("in.twolp.lacraia");
     let out = remove_package_from_index(&idx, "in.twolp.lacraia").expect("remove");
-    assert!(out["apps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|a| a["packageName"] != "in.twolp.lacraia"));
+    assert!(
+        out["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["packageName"] != "in.twolp.lacraia")
+    );
 }

@@ -644,9 +644,7 @@ pub fn remove_package_from_index(
 
     if let Some(apps) = root.get_mut("apps").and_then(|a| a.as_array_mut()) {
         let before = apps.len();
-        apps.retain(|app| {
-            app.get("packageName").and_then(|p| p.as_str()) != Some(package_name)
-        });
+        apps.retain(|app| app.get("packageName").and_then(|p| p.as_str()) != Some(package_name));
         removed |= apps.len() != before;
     }
     if let Some(packages) = root.get_mut("packages").and_then(|p| p.as_object_mut()) {
