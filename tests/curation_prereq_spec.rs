@@ -9,7 +9,7 @@
 //! quê faltava (entregas do lacraia 2026-12-24 e do lauda
 //! 2026-12-25).
 
-use kombinat::cd::curation::{curation_prereq_error, run_banca_pipeline_recipe, CurationRequest};
+use kombinat::cd::curation::{CurationRequest, curation_prereq_error, run_banca_pipeline_recipe};
 use std::fs;
 use tempfile::tempdir;
 
@@ -60,7 +60,11 @@ fn receita_presente_nao_e_bloqueada_pelo_prevoo_da_receita() {
     let dir = tempdir().unwrap();
     let scripts = dir.path().join("scripts");
     fs::create_dir_all(&scripts).unwrap();
-    fs::write(scripts.join("banca_pipeline.py"), "import sys\nsys.exit(0)\n").unwrap();
+    fs::write(
+        scripts.join("banca_pipeline.py"),
+        "import sys\nsys.exit(0)\n",
+    )
+    .unwrap();
     match run_banca_pipeline_recipe(dir.path(), &req()) {
         Ok(()) => {}
         Err(e) => {
