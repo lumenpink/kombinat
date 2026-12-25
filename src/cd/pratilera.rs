@@ -806,6 +806,42 @@ pub fn resolve_apk_version_code(apk_path: &Path, version: &str) -> u64 {
     derive_version_code(version)
 }
 
+/// Resolve o ficheiro APK de uma entrega **só a partir da listagem
+/// real do pacote** (kombinat#98) — nunca fabrica o nome:
+///
+/// - o canônico `{app}.apk`, quando listado, vence mesmo entre
+///   outros `.apk` (os pacotes carregam também `…-latest.apk` e
+///   `…-nightly.apk`, e a ordem da API não é contrato);
+/// - sem o canônico, o único `.apk` da listagem é o resolvido;
+/// - vários `.apk` sem o canônico é ambiguidade nomeada
+///   (`ERR_PACKAGE_APK_AMBIGUOUS`);
+/// - nenhum `.apk` é `ERR_PACKAGE_NO_APK` — janela de upload do
+///   pacote ou pacote incompleto. Era este o caso do dispatch
+///   disp-ebed87b0 (lauda, 2026-12-25): a entrega nasceu 22s depois
+///   da criação do pacote, a listagem ainda não tinha APK nenhum, e
+///   o nome fabricado transformou a janela num 404 de download que
+///   lia como "pacote sem APK".
+pub fn resolve_apk_filename(app: &str, files: &[String]) -> Result<String, String> {
+    let canonical = format!("{app}.apk");
+    let apks: Vec<&String> = files.iter().filter(|f| f.ends_with(".apk")).collect();
+    if apks.iter().any(|f| **f == canonical) {
+        return Ok(canonical);
+    }
+    match apks.len() {
+        0 => Err(format!(
+            "ERR_PACKAGE_NO_APK: pacote de '{app}' sem nenhum .apk na listagem (upload em andamento ou pacote incompleto)"
+        )),
+        1 => Ok(apks[0].clone()),
+        _ => Err(format!(
+            "ERR_PACKAGE_APK_AMBIGUOUS: pacote de '{app}' tem vários .apk e nenhum é o canônico '{canonical}': {}",
+            apks.iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
 /// Orquestra a entrega completa de `[mobile]` no R2:
 /// 1. Baixa APK dos pacotes genéricos da Gambi;
 /// 2. Prepara o APK (kombinat#75): garante a assinatura da fábrica —
@@ -839,10 +875,7 @@ pub fn deliver_mobile_from_gambi(
         version,
         gambi_token,
     )?;
-    let apk_name = all_files
-        .into_iter()
-        .find(|f| f.ends_with(".apk"))
-        .unwrap_or_else(|| format!("{}.apk", app));
+    let apk_name = resolve_apk_filename(app, &all_files)?;
 
     let downloader = crate::cd::staging::StagingPackageDownloader::new(
         gambi_base_url,
