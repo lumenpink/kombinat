@@ -299,6 +299,29 @@ fn python3_on_path() -> bool {
         .unwrap_or(false)
 }
 
+/// Monta o comando da receita da Banca (kombinat#105).
+///
+/// O `PYTHONPATH` aponta pra raiz do checkout: correndo
+/// `python3 scripts/banca_pipeline.py`, o `sys.path[0]` do Python
+/// é o diretório do script (`scripts/`), e os imports absolutos
+/// `scripts.*` da receita só resolvem com a raiz no caminho de
+/// busca — sem isto a receita morre com
+/// `ModuleNotFoundError: No module named 'scripts'` (prova 3 do
+/// tulipa-infra#471).
+pub fn banca_pipeline_command(checkout: &Path, payload_path: &Path) -> Command {
+    let mut cmd = Command::new("python3");
+    cmd.args([
+        "scripts/banca_pipeline.py",
+        "--payload-file",
+        &payload_path.to_string_lossy(),
+        "--catalog",
+        "site/downloads/catalog.json",
+    ])
+    .current_dir(checkout)
+    .env("PYTHONPATH", checkout.as_os_str());
+    cmd
+}
+
 pub fn run_banca_pipeline_recipe(checkout: &Path, req: &CurationRequest) -> Result<(), String> {
     if let Some(err) = curation_prereq_error(
         checkout.join("scripts/banca_pipeline.py").is_file(),
@@ -315,15 +338,7 @@ pub fn run_banca_pipeline_recipe(checkout: &Path, req: &CurationRequest) -> Resu
     )
     .map_err(|e| format!("Falha ao gravar o payload da curadoria: {}", e))?;
 
-    let out = Command::new("python3")
-        .args([
-            "scripts/banca_pipeline.py",
-            "--payload-file",
-            &payload_path.to_string_lossy(),
-            "--catalog",
-            "site/downloads/catalog.json",
-        ])
-        .current_dir(checkout)
+    let out = banca_pipeline_command(checkout, &payload_path)
         .output()
         .map_err(|e| {
             format!(
