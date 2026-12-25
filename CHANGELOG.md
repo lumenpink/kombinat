@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-25
+
+### Features
+- **cd:** fmt: rustfmt no código do #69 (ref #69 - ph5)
+- **cd:** remoção de entrada órfã do índice da Pratilera (kn publish remove-pratilera) (ref #69 - ph5)
+
+### Bug Fixes
+- **cd:** receita da Banca roda com PYTHONPATH do checkout (ref #105 - ph5)
+- **cd:** fmt: rustfmt no código do #97 (ref #97 - ph5)
+- **cd:** fmt: rustfmt no código do #98 (ref #98 - ph5)
+- **cd:** pré-voo da curadoria nomeia o pré-requisito que falta (ref #97 - ph5)
+- **cd:** resolução do APK só pela listagem real do pacote (ERR_PACKAGE_NO_APK) (ref #98 - ph5)
+
+### Testing
+- **cd:** spec do ambiente da receita da Banca (PYTHONPATH do checkout) (ref #105 - ph4)
+- **cd:** contrato da remoção de entrada do índice da Pratilera (ref #69 - ph4)
+- **cd:** contrato do pré-voo da curadoria: pré-requisito nomeado (ref #97 - ph4)
+- **cd:** contrato da resolução do APK no pacote: só a listagem real (ref #98 - ph4)
+
+### Maintenance
+- **cd:** receita da Banca roda com PYTHONPATH do checkout (closes #105)' (#106) from fix/105-curadoria-pythonpath into main
+- **release:** selo da release limpa 0.1.2 (tag v0.1.2 ancorada)' (#104) from release/0.1.2 into main
+- **release:** v0.1.2 - Kombinat 0.1.2
+- **cd:** remoção de entrada órfã do índice da Pratilera (closes #69)' (#103) from feat/69-remover-entrada-indice into main
+- **cd:** pré-voo da curadoria nomeia o pré-requisito que falta (closes #97)' (#102) from fix/97-preflight-curadoria into main
+- **cd:** resolução do APK só pela listagem real do pacote (closes #98)' (#101) from fix/98-resolucao-apk-pacote into main
+- **release:** selo da release limpa 0.1.1 (tag v0.1.1 ancorada)' (#95) from release/0.1.1 into main
+
 ## [0.1.2] - 2026-12-25
 
 ### Features
