@@ -268,7 +268,44 @@ where
 /// Receita de produção: corre o `banca_pipeline.py` da própria
 /// Banca no checkout, com o payload montado do pedido. O ficheiro
 /// do payload vive fora do checkout — nunca entra no commit.
+/// Pré-voo da receita da curadoria (kombinat#97): dado o estado dos
+/// dois pré-requisitos, devolve o erro nomeado do que falta — ou
+/// `None` com tudo presente.
+///
+/// Antes disto, a ausência (python3 fora do PATH no contêiner do
+/// gossnabd) só aparecia como o ENOENT opaco do spawn, embrulhado
+/// em `ERR_CURATION_RECIPE_FAILED` — a entrega pousava e a
+/// curadoria nunca fechava limpa, sem dizer o que faltava.
+pub fn curation_prereq_error(script_present: bool, python_present: bool) -> Option<String> {
+    if !script_present {
+        return Some(
+            "ERR_CURATION_PREREQ_MISSING: receita da curadoria ausente no checkout (scripts/banca_pipeline.py)"
+                .to_string(),
+        );
+    }
+    if !python_present {
+        return Some(
+            "ERR_CURATION_PREREQ_MISSING: python3 não encontrado no PATH (a receita da curadoria é python)"
+                .to_string(),
+        );
+    }
+    None
+}
+
+/// `python3` resolvível no PATH desta máquina?
+fn python3_on_path() -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join("python3").is_file()))
+        .unwrap_or(false)
+}
+
 pub fn run_banca_pipeline_recipe(checkout: &Path, req: &CurationRequest) -> Result<(), String> {
+    if let Some(err) = curation_prereq_error(
+        checkout.join("scripts/banca_pipeline.py").is_file(),
+        python3_on_path(),
+    ) {
+        return Err(err);
+    }
     let payload = build_pipeline_payload(req);
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let payload_path = tmp.path().join("payload.json");
