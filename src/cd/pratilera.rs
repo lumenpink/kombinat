@@ -624,6 +624,87 @@ pub fn build_pratilera_index_v1(
     root
 }
 
+/// Remove uma entrada do `index-v1.json` (kombinat#69): cai a
+/// entrada de `apps[]` e a chave de `packages{}`, todo o resto fica
+/// intacto e o `timestamp` do repo anda. Serve pras entradas órfãs
+/// que a loja não deve mais oferecer — o id antigo que ficou pra
+/// trás numa troca de nome (`in.twolp.lacraia`, #69;
+/// `in.twolp.mocambo`, #100).
+///
+/// Pacote ausente dos dois lugares é erro nomeado
+/// (`ERR_PRATILERA_INDEX_ENTRY_NOT_FOUND`), nunca um no-op
+/// silencioso; remanescente parcial (só em `apps[]` ou só em
+/// `packages{}`) também é removido.
+pub fn remove_package_from_index(
+    existing: &serde_json::Value,
+    package_name: &str,
+) -> Result<serde_json::Value, String> {
+    let mut root = existing.clone();
+    let mut removed = false;
+
+    if let Some(apps) = root.get_mut("apps").and_then(|a| a.as_array_mut()) {
+        let before = apps.len();
+        apps.retain(|app| {
+            app.get("packageName").and_then(|p| p.as_str()) != Some(package_name)
+        });
+        removed |= apps.len() != before;
+    }
+    if let Some(packages) = root.get_mut("packages").and_then(|p| p.as_object_mut()) {
+        removed |= packages.remove(package_name).is_some();
+    }
+
+    if !removed {
+        return Err(format!(
+            "ERR_PRATILERA_INDEX_ENTRY_NOT_FOUND: '{package_name}' não está no índice da Pratilera"
+        ));
+    }
+
+    if let Some(repo) = root.get_mut("repo").and_then(|r| r.as_object_mut()) {
+        repo.insert(
+            "timestamp".to_string(),
+            serde_json::Value::Number(chrono::Utc::now().timestamp_millis().into()),
+        );
+    }
+    Ok(root)
+}
+
+/// Remove a entrada de um pacote do índice vivo da Pratilera no R2:
+/// baixa `pratilera/index-v1.json`, aplica
+/// [`remove_package_from_index`] e sobe o JSON + o
+/// `index-v1.jar` assinado, no mesmo read-modify-write das
+/// entregas. Os binários versionados do pacote removido ficam no
+/// bucket (retenção é decisão separada); o que some é a oferta na
+/// loja.
+pub fn remove_package_from_pratilera_index(
+    package_name: &str,
+    r2_cfg: &crate::cd::banca::BancaConfig,
+    sig_cfg: &ApkSignatureConfig,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let existing_bytes = r2_get_object(r2_cfg, "pratilera/index-v1.json")?
+        .ok_or("ERR_PRATILERA_INDEX_MISSING: pratilera/index-v1.json não existe no R2")?;
+    let existing: serde_json::Value = serde_json::from_slice(&existing_bytes)?;
+    let updated = remove_package_from_index(&existing, package_name)
+        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+
+    let index_bytes = serde_json::to_vec_pretty(&updated)?;
+    r2_put_object_with_cache_control(
+        r2_cfg,
+        "pratilera/index-v1.json",
+        &index_bytes,
+        "application/json",
+        Some(PRATILERA_INDEX_CACHE_CONTROL),
+    )?;
+    let jar_bytes = package_and_sign_jar_file(&index_bytes, sig_cfg)?;
+    r2_put_object_with_cache_control(
+        r2_cfg,
+        "pratilera/index-v1.jar",
+        &jar_bytes,
+        "application/java-archive",
+        Some(PRATILERA_INDEX_CACHE_CONTROL),
+    )?;
+    Ok(())
+}
+
 /// Empacota `index-v1.json` em `index-v1.jar` e assina com jarsigner (ou fallback hermético).
 pub fn package_and_sign_jar_file(
     index_json_bytes: &[u8],
