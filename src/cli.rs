@@ -183,6 +183,16 @@ pub enum PublishCommands {
 
     /// Publica a crate dev no registro Cargo da Gambi, sob despacho do Gossnab (só o SHA aprovado)
     Crate(PublishCrateArgs),
+
+    /// Remove uma entrada órfã do índice da Pratilera (kombinat#69)
+    RemovePratilera(RemovePratileraArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct RemovePratileraArgs {
+    /// Nome do pacote (packageName) a remover do índice
+    #[arg(long)]
+    pub package: String,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -522,6 +532,25 @@ pub async fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 purged.len()
             );
             println!("✓ Publicação na Pratilera finalizada.");
+        }
+        Some(Commands::Publish(PublishArgs {
+            command: PublishCommands::RemovePratilera(args),
+        })) => {
+            println!(
+                "★ [KOMBINAT] Removendo '{}' do índice da Pratilera...",
+                args.package
+            );
+            let r2_cfg = crate::cd::banca::BancaConfig::from_env();
+            let sig_cfg = crate::cd::pratilera::ApkSignatureConfig::default();
+            crate::cd::pratilera::remove_package_from_pratilera_index(
+                &args.package,
+                &r2_cfg,
+                &sig_cfg,
+            )?;
+            println!(
+                "✓ '{}' fora do índice: pratilera/index-v1.{{json,jar}} regravados no R2.",
+                args.package
+            );
         }
         Some(Commands::Publish(PublishArgs {
             command: PublishCommands::Banca(args),
