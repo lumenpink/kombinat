@@ -24,7 +24,10 @@ fn canonico_vence_entre_varios_apks() {
         "lauda-nightly.apk",
         "lauda.apk",
     ]);
-    assert_eq!(resolve_apk_filename("lauda", &listing).unwrap(), "lauda.apk");
+    assert_eq!(
+        resolve_apk_filename("lauda", &listing).unwrap(),
+        "lauda.apk"
+    );
 }
 
 #[test]

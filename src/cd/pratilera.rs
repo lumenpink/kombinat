@@ -834,8 +834,7 @@ pub fn resolve_apk_filename(app: &str, files: &[String]) -> Result<String, Strin
         1 => Ok(apks[0].clone()),
         _ => Err(format!(
             "ERR_PACKAGE_APK_AMBIGUOUS: pacote de '{app}' tem vários .apk e nenhum é o canônico '{canonical}': {}",
-            apks
-                .iter()
+            apks.iter()
                 .map(|s| s.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
